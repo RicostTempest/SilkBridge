@@ -1,0 +1,25 @@
+[package]
+name = "swagger-local-workbench"
+version = "0.1.0"
+edition = "2021"
+description = "SilkBridge local API integration workbench and executor"
+license = "MIT"
+
+[dependencies]
+axum = "0.8"
+chrono = { version = "0.4", features = ["clock"] }
+keyring = "4.2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "sqlite", "migrate"] }
+thiserror = "2"
+tower-http = { version = "0.6", features = ["cors"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+url = "2"
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = "0.5"

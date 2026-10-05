@@ -1,0 +1,180 @@
+{
+  "swagger": "2.0",
+  "info": {
+    "title": "智能体模型选择",
+    "version": "1.0.0",
+    "description": "智能体模型配置与对话接口"
+  },
+  "basePath": "/",
+  "consumes": ["application/json"],
+  "produces": ["application/json"],
+  "paths": {
+    "/chatapplication/v2/saveModels": {
+      "post": {
+        "operationId": "saveAgentModels",
+        "summary": "保存智能体模型配置",
+        "description": "模型配置按 agentId 保存。modelList 为空时表示清空配置。",
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {"$ref": "#/definitions/SaveModelsRequest"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "保存成功",
+            "schema": {"$ref": "#/definitions/BooleanResult"},
+            "examples": {
+              "application/json": {"code": "200", "msg": "success", "data": true}
+            }
+          },
+          "400": {"description": "模型配置校验失败"}
+        }
+      }
+    },
+    "/chatagent/api/getModels": {
+      "get": {
+        "operationId": "getAgentModels",
+        "summary": "查询智能体可用模型",
+        "description": "传入 agentId 时只返回该智能体已选择的模型。",
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "format": "int64",
+            "description": "智能体 ID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查询成功",
+            "schema": {
+              "type": "array",
+              "items": {"$ref": "#/definitions/AgentModelOption"}
+            }
+          }
+        }
+      }
+    },
+    "/chatagent/api/answerQuestion": {
+      "post": {
+        "operationId": "answerQuestion",
+        "summary": "流式回答问题",
+        "description": "未传 modelName 时使用智能体配置的默认模型。",
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {"$ref": "#/definitions/AnswerQuestionRequest"}
+          }
+        ],
+        "responses": {
+          "200": {"description": "SSE 流式响应", "schema": {"type": "string"}}
+        }
+      }
+    },
+    "/chatagent/api/answerQuestionNoStream": {
+      "post": {
+        "operationId": "answerQuestionNoStream",
+        "summary": "非流式回答问题",
+        "description": "该接口用于证明局部生成不会自动包含未选择接口。",
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {"$ref": "#/definitions/AnswerQuestionRequest"}
+          }
+        ],
+        "responses": {
+          "200": {"description": "回答成功", "schema": {"type": "string"}}
+        }
+      }
+    }
+  },
+  "definitions": {
+    "SaveModelsRequest": {
+      "type": "object",
+      "required": ["agentId", "modelList"],
+      "properties": {
+        "agentId": {
+          "type": "integer",
+          "format": "int64",
+          "description": "当前编辑的智能体 ID",
+          "example": 101
+        },
+        "modelList": {
+          "type": "array",
+          "description": "选中的模型列表，空数组表示清空配置",
+          "items": {"$ref": "#/definitions/AgentModelSelection"}
+        }
+      }
+    },
+    "AgentModelSelection": {
+      "type": "object",
+      "required": ["modelId", "defaultFlag"],
+      "properties": {
+        "modelId": {
+          "type": "integer",
+          "format": "int64",
+          "description": "模型广场 chat_model.id",
+          "example": 12
+        },
+        "defaultFlag": {
+          "type": "integer",
+          "description": "是否默认模型",
+          "enum": [1, 0],
+          "x-enum-descriptions": ["是", "否"],
+          "example": 1
+        }
+      }
+    },
+    "BooleanResult": {
+      "type": "object",
+      "required": ["code", "msg", "data"],
+      "properties": {
+        "code": {"type": "string", "description": "业务状态码", "example": "200"},
+        "msg": {"type": "string", "description": "结果说明", "example": "success"},
+        "data": {"type": "boolean", "description": "保存结果", "example": true}
+      }
+    },
+    "AgentModelOption": {
+      "type": "object",
+      "required": ["model_id", "groupName", "is_default"],
+      "properties": {
+        "model_id": {"type": "string", "description": "模型调用 ID", "example": "deepseek-v4-flash"},
+        "groupName": {"type": "string", "description": "模型分组名称", "example": "default_llm"},
+        "is_default": {
+          "type": "string",
+          "description": "是否默认模型",
+          "enum": ["true", "false"],
+          "x-enum-descriptions": ["默认", "非默认"],
+          "example": "true"
+        }
+      }
+    },
+    "AnswerQuestionRequest": {
+      "type": "object",
+      "required": ["user", "chatKey", "question", "baseParams"],
+      "properties": {
+        "user": {"type": "string", "description": "用户标识", "example": "test_user"},
+        "chatKey": {"type": "string", "description": "会话标识", "example": "123456"},
+        "question": {"type": "string", "description": "用户问题", "example": "你好"},
+        "modelName": {"type": "string", "description": "指定模型名称；不传时使用默认模型"},
+        "baseParams": {
+          "type": "object",
+          "description": "智能体基础参数",
+          "required": ["agentId"],
+          "properties": {
+            "agentId": {"type": "integer", "format": "int64", "description": "智能体 ID", "example": 101}
+          }
+        }
+      }
+    }
+  }
+}

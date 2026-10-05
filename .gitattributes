@@ -1,0 +1,15 @@
+* text=auto eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.toml text eol=lf
+*.rs text eol=lf
+*.java text eol=lf
+*.ts text eol=lf
+*.vue text eol=lf
+*.py text eol=lf
+*.ps1 text eol=lf
+*.png binary
+*.ico binary
+# SQLx checksums include original migration bytes; never convert their EOLs.
+local/migrations/*.sql -text

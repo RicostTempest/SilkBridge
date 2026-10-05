@@ -1,0 +1,37 @@
+server:
+  port: 7362
+
+spring:
+  application:
+    name: silkbridge-cloud
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: ${MYSQL_URL}
+    username: ${MYSQL_USERNAME}
+    password: ${MYSQL_PASSWORD}
+  sql:
+    init:
+      mode: always
+      encoding: UTF-8
+  jackson:
+    default-property-inclusion: non_null
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      logic-delete-field: deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+
+swagger:
+  dev-heartbeat-timeout-ms: ${SWAGGER_DEV_HEARTBEAT_TIMEOUT_MS:500}
+  authenticator:
+    sso:
+      session-account-field: ${SWAGGER_AUTH_SSO_SESSION_ACCOUNT_FIELD:userId}
+      session-app-id-field: ${SWAGGER_AUTH_SSO_SESSION_APP_ID_FIELD:sso_app}
+      session-code-json-path: ${SWAGGER_AUTH_SSO_SESSION_CODE_JSON_PATH:sessionCode}
+      token-session-code-field: ${SWAGGER_AUTH_SSO_TOKEN_SESSION_CODE_FIELD:sessionCode}
+      token-app-id-field: ${SWAGGER_AUTH_SSO_TOKEN_APP_ID_FIELD:sso_app}
+      token-json-path: ${SWAGGER_AUTH_SSO_TOKEN_JSON_PATH:token}

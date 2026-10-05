@@ -1,0 +1,55 @@
+{
+  "product": "SilkBridge",
+  "date": "2026-10-05",
+  "strategy": "Fresh Git repository; current effective working-tree files; no inherited Git history or remotes",
+  "sources": [
+    {
+      "component": "cloud",
+      "source": "D:\\Project\\swagger-translation",
+      "sourceHead": "6a5fcea032e2e6d3bad73052bf691247c83d10a0",
+      "copiedFiles": 76,
+      "excludedPaths": [
+        "web/vite.config.d.ts",
+        "web/vite.config.js"
+      ],
+      "includesUncommittedSource": true,
+      "modifiedDuringIntegration": [
+        "cloud/.run/SwaggerTranslationApplication.run.xml",
+        "cloud/README.md",
+        "services/document-agent/README.md",
+        "cloud/backend/pom.xml",
+        "cloud/backend/src/main/resources/application.yml",
+        "docs/product-restructure-plan.md",
+        "cloud/pom.xml",
+        "cloud/web/index.html",
+        "cloud/web/package-lock.json",
+        "cloud/web/package.json"
+      ]
+    },
+    {
+      "component": "local",
+      "source": "D:\\Project\\swagger-local-workbench",
+      "sourceHead": "5b0be6f8f1a6652976d0eed761e7f00ec66ce07f",
+      "copiedFiles": 71,
+      "excludedPaths": [
+        ".tmp-dbx-source-20260929"
+      ],
+      "includesUncommittedSource": true,
+      "modifiedDuringIntegration": [
+        "local/Cargo.toml",
+        "local/README.md",
+        "local/desktop/README.md",
+        "local/desktop/src-tauri/tauri.conf.json",
+        "local/desktop/ui/index.html",
+        "local/desktop/ui/package-lock.json",
+        "local/desktop/ui/package.json",
+        "local/desktop/ui/src/views/WorkspaceHome.vue",
+        "local/docs/mcp.md",
+        "local/docs/release.md",
+        "local/packages/mcp-server/bin/swagger-local-workbench-mcp.js",
+        "local/packages/mcp-server/package.json"
+      ]
+    }
+  ],
+  "migrationSqlChecksumsPreserved": 7
+}

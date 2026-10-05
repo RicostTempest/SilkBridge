@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 2,
+  "id": "swagger-markdown-agent",
+  "name": "Swagger Markdown Agent",
+  "type": "agent",
+  "version": "0.1.0",
+  "runtime": {
+    "kind": "python",
+    "python": "3.11"
+  },
+  "entry": "service.py",
+  "protocol": "http",
+  "host": "127.0.0.1",
+  "port": 39221,
+  "health": "/health",
+  "launch": {
+    "parameters": [
+      {
+        "key": "swagger_timeout_seconds",
+        "label": "Swagger 请求超时（秒）",
+        "type": "number",
+        "env": "SWAGGER_AGENT_FETCH_TIMEOUT_SECONDS",
+        "default": 15
+      },
+      {
+        "key": "swagger_max_bytes",
+        "label": "Swagger 最大内容字节数",
+        "type": "number",
+        "env": "SWAGGER_AGENT_MAX_DOCUMENT_BYTES",
+        "default": 10485760
+      },
+      {
+        "key": "max_selected_operations",
+        "label": "单次最多生成接口数",
+        "type": "number",
+        "env": "SWAGGER_AGENT_MAX_SELECTED_OPERATIONS",
+        "default": 10
+      }
+    ]
+  },
+  "capabilities": [
+    "swagger.interface_discovery",
+    "swagger.markdown_generation"
+  ],
+  "api": {
+    "discover": "/api/v1/interfaces/discover",
+    "generate": "/api/v1/documents/generate"
+  }
+}
