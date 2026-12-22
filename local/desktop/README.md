@@ -23,4 +23,4 @@ cargo tauri build
 
 Windows 安装包会写入当前用户的应用数据目录，SQLite 数据库文件为 `workbench.sqlite`。卸载程序默认不会代替用户清理该数据目录；备份和迁移可通过本地 API `/api/v1/backup/export` 与 `/api/v1/backup/import` 完成。
 
-流程定义支持在节点图中拖拽布局、连线编排和节点配置；Rust 会校验拓扑依赖、拒绝环路，并按拓扑顺序执行。`CONDITION` 的 true/false 出口控制分支，其余可用节点为 `API_REQUEST`、`DATA_TRANSFORM`、`SET_VARIABLE`、`ASSERT` 和 `FOR_EACH`。流程定义 JSON 仍保留供高级编辑，任意脚本执行尚未开放。
+流程定义支持在节点图中拖拽布局、连线编排和节点配置；Rust 会校验拓扑依赖、拒绝环路，并按拓扑顺序执行。桌面编辑器只新增 `API_REQUEST` 接口任务卡片：从缓存接口中选择 API，卡片可读取对应 OpenAPI 的请求参数与响应定义，批量勾选后导入入参绑定和出参提取配置，也可继续手动编辑；提取结果写入当前路线的工作区变量。历史 JSON 中的其它节点类型继续兼容读取，流程定义 JSON 仍保留供高级编辑。

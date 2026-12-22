@@ -403,7 +403,6 @@ async function saveConfig() {
     if (!project) throw new Error('项目保存失败');
 
     await saveSourceDrafts(project.id);
-    saveTokenProfiles(project.id);
     ElMessage.success('项目配置已保存');
     dialogVisible.value = false;
     clearProjectConfigCache();

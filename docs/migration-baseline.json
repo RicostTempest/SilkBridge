@@ -5,7 +5,7 @@
   "sources": [
     {
       "component": "cloud",
-      "source": "D:\\Project\\swagger-translation",
+      "source": "swagger-translation",
       "sourceHead": "6a5fcea032e2e6d3bad73052bf691247c83d10a0",
       "copiedFiles": 76,
       "excludedPaths": [
@@ -28,7 +28,7 @@
     },
     {
       "component": "local",
-      "source": "D:\\Project\\swagger-local-workbench",
+      "source": "swagger-local-workbench",
       "sourceHead": "5b0be6f8f1a6652976d0eed761e7f00ec66ce07f",
       "copiedFiles": 71,
       "excludedPaths": [

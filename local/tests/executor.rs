@@ -77,6 +77,97 @@ fn validates_flow_node_types_and_required_fields() {
     assert!(errors.iter().any(|error| error.contains("unsupported node type")));
 }
 
+#[tokio::test]
+async fn executes_javascript_code_node_with_declared_inputs_and_outputs() {
+    let db = test_db().await;
+    sqlx::query("INSERT INTO projects (id, name) VALUES (1, 'code')").execute(&db).await.unwrap();
+    let definition = json!({"version":1,"executionMode":"sequence","nodes":[
+        {"id":"code","type":"CODE_RUN","config":{
+            "language":"javascript",
+            "inputs":[{"name":"left","reference":"${input.left}","type":"number"},{"name":"right","reference":"${input.right}","type":"number"}],
+            "code":"function main(left, right) { return { sum: left + right }; }",
+            "outputs":[{"name":"sum","type":"number"}]
+        }}
+    ]});
+    sqlx::query("INSERT INTO api_flows (id, project_id, name, definition_json) VALUES (1, 1, 'code', ?)").bind(definition.to_string()).execute(&db).await.unwrap();
+    let flow: ApiFlow = sqlx::query_as("SELECT id, project_id, name, description, definition_json, input_schema_json, created_at, updated_at FROM api_flows WHERE id = 1").fetch_one(&db).await.unwrap();
+    let run_id = executor::execute_flow(&db, &reqwest::Client::new(), &flow, json!({"left": 2, "right": 3})).await.unwrap();
+    let output: String = sqlx::query_scalar("SELECT output_json FROM flow_node_runs WHERE run_id = ? AND node_id = 'code'").bind(run_id).fetch_one(&db).await.unwrap();
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&output).unwrap()["sum"], 5);
+}
+
+#[tokio::test]
+async fn api_card_extracts_declared_outputs_into_workspace_variables() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = [0_u8; 2048];
+        let _ = socket.read(&mut request).await;
+        let body = br#"{"data":{"id":"u-200"}}"#;
+        let response = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", body.len(), std::str::from_utf8(body).unwrap());
+        socket.write_all(response.as_bytes()).await.unwrap();
+    });
+    let db = test_db().await;
+    sqlx::query("INSERT INTO projects (id, name) VALUES (1, 'api card')").execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO swagger_sources (id, project_id, name, url) VALUES (1, 1, 'mock', ?)").bind(format!("http://{address}/openapi.json")).execute(&db).await.unwrap();
+    let definition = json!({"version":1,"workspaceMemory":true,"nodes":[{"id":"request","type":"API_REQUEST","config":{"sourceId":1,"method":"GET","path":"/users/{userId}","inputs":[{"name":"userId","mode":"fixed","value":"u-1","location":"path"}],"outputs":[{"name":"userId","path":"body.data.id","assign":"vars.userId"}]}}]});
+    sqlx::query("INSERT INTO api_flows (id, project_id, name, definition_json) VALUES (1, 1, 'api card', ?)").bind(definition.to_string()).execute(&db).await.unwrap();
+    let flow: ApiFlow = sqlx::query_as("SELECT id, project_id, name, description, definition_json, input_schema_json, created_at, updated_at FROM api_flows WHERE id = 1").fetch_one(&db).await.unwrap();
+    executor::execute_flow(&db, &reqwest::Client::new(), &flow, json!({})).await.unwrap();
+    let stored: String = sqlx::query_scalar("SELECT value_json FROM flow_workspace_variables WHERE project_id = 1 AND name = 'userId'").fetch_one(&db).await.unwrap();
+    assert_eq!(stored, "\"u-200\"");
+}
+
+#[tokio::test]
+async fn api_card_runs_before_after_hooks_and_extracts_full_response() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = [0_u8; 2048];
+        let _ = socket.read(&mut request).await;
+        let body = br#"{"data":{"id":"u-201"}}"#;
+        let response = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", body.len(), std::str::from_utf8(body).unwrap());
+        socket.write_all(response.as_bytes()).await.unwrap();
+    });
+    let db = test_db().await;
+    sqlx::query("INSERT INTO projects (id, name) VALUES (1, 'api hooks')").execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO swagger_sources (id, project_id, name, url) VALUES (1, 1, 'mock', ?)").bind(format!("http://{address}/openapi.json")).execute(&db).await.unwrap();
+    let definition = json!({"version":1,"workspaceMemory":true,"nodes":[{"id":"request","type":"API_REQUEST","config":{
+        "sourceId":1,"method":"GET","path":"/users/{userId}",
+        "inputs":[{"name":"userId","mode":"fixed","value":"u-1","location":"path"}],
+        "beforeCode":"function before(request, vars) { vars.started = true; request.path = '/users/u-2'; return { request, vars }; }",
+        "afterCode":"function after(response, vars) { vars.finished = true; response.body = response.body.data; return { response, vars }; }",
+        "outputs":[{"name":"response","path":"$","assign":"vars.response"}]
+    }}]});
+    sqlx::query("INSERT INTO api_flows (id, project_id, name, definition_json) VALUES (1, 1, 'api hooks', ?)").bind(definition.to_string()).execute(&db).await.unwrap();
+    let flow: ApiFlow = sqlx::query_as("SELECT id, project_id, name, description, definition_json, input_schema_json, created_at, updated_at FROM api_flows WHERE id = 1").fetch_one(&db).await.unwrap();
+    let run_id = executor::execute_flow(&db, &reqwest::Client::new(), &flow, json!({})).await.unwrap();
+    let output: String = sqlx::query_scalar("SELECT output_json FROM flow_node_runs WHERE run_id = ? AND node_id = 'request'").bind(run_id).fetch_one(&db).await.unwrap();
+    let output: serde_json::Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(output["body"]["id"], "u-201");
+    assert_eq!(output["extracted"]["response"]["body"]["id"], "u-201");
+    let started: String = sqlx::query_scalar("SELECT value_json FROM flow_workspace_variables WHERE project_id = 1 AND name = 'started'").fetch_one(&db).await.unwrap();
+    let finished: String = sqlx::query_scalar("SELECT value_json FROM flow_workspace_variables WHERE project_id = 1 AND name = 'finished'").fetch_one(&db).await.unwrap();
+    assert_eq!(started, "true");
+    assert_eq!(finished, "true");
+}
+
+#[tokio::test]
+async fn code_node_can_capture_script_errors_without_failing_flow() {
+    let db = test_db().await;
+    sqlx::query("INSERT INTO projects (id, name) VALUES (1, 'code errors')").execute(&db).await.unwrap();
+    let definition = json!({"version":1,"nodes":[{"id":"code","type":"CODE_RUN","config":{"catchError":true,"code":"function main() { throw new Error('bad input'); }","outputs":[{"name":"value","type":"string"}]}}]});
+    sqlx::query("INSERT INTO api_flows (id, project_id, name, definition_json) VALUES (1, 1, 'code errors', ?)").bind(definition.to_string()).execute(&db).await.unwrap();
+    let flow: ApiFlow = sqlx::query_as("SELECT id, project_id, name, description, definition_json, input_schema_json, created_at, updated_at FROM api_flows WHERE id = 1").fetch_one(&db).await.unwrap();
+    let run_id = executor::execute_flow(&db, &reqwest::Client::new(), &flow, json!({})).await.unwrap();
+    let status: String = sqlx::query_scalar("SELECT status FROM flow_runs WHERE id = ?").bind(run_id).fetch_one(&db).await.unwrap();
+    let output: String = sqlx::query_scalar("SELECT output_json FROM flow_node_runs WHERE run_id = ? AND node_id = 'code'").bind(run_id).fetch_one(&db).await.unwrap();
+    assert_eq!(status, "PASSED");
+    assert!(output.contains("bad input"));
+}
+
 #[test]
 fn executes_condition_and_bounded_collection_transform() {
     let definition = json!({"nodes":[
@@ -85,6 +176,29 @@ fn executes_condition_and_bounded_collection_transform() {
         {"id":"items","type":"FOR_EACH","config":{"items":"${input.items}","path":"/id","assign":"vars.ids"}}
     ]});
     assert!(executor::validate_definition(&definition).is_empty());
+}
+
+#[tokio::test]
+async fn remembers_workspace_variables_between_runs() {
+    let db = test_db().await;
+    sqlx::query("INSERT INTO projects (id, name) VALUES (1, 'memory')").execute(&db).await.unwrap();
+    let definition = json!({"version":1,"executionMode":"sequence","workspaceMemory":true,"nodes":[
+        {"id":"save","type":"SET_VARIABLE","config":{"name":"sessionId","value":"${input.sessionId}"}},
+        {"id":"check","type":"ASSERT","config":{"left":"${vars.sessionId}","operator":"not_null"}}
+    ]});
+    sqlx::query("INSERT INTO api_flows (id, project_id, name, definition_json) VALUES (1, 1, 'memory', ?)").bind(definition.to_string()).execute(&db).await.unwrap();
+    let flow: ApiFlow = sqlx::query_as("SELECT id, project_id, name, description, definition_json, input_schema_json, created_at, updated_at FROM api_flows WHERE id = 1").fetch_one(&db).await.unwrap();
+    executor::execute_flow(&db, &reqwest::Client::new(), &flow, json!({"sessionId":"s-1"})).await.unwrap();
+    let stored: String = sqlx::query_scalar("SELECT value_json FROM flow_workspace_variables WHERE project_id = 1 AND name = 'sessionId'").fetch_one(&db).await.unwrap();
+    assert_eq!(stored, "\"s-1\"");
+    let check_definition = json!({"version":1,"executionMode":"sequence","workspaceMemory":true,"nodes":[
+        {"id":"check","type":"ASSERT","config":{"left":"${vars.sessionId}","operator":"eq","right":"s-1"}}
+    ]});
+    sqlx::query("INSERT INTO api_flows (id, project_id, name, definition_json) VALUES (2, 1, 'check memory', ?)").bind(check_definition.to_string()).execute(&db).await.unwrap();
+    let check_flow: ApiFlow = sqlx::query_as("SELECT id, project_id, name, description, definition_json, input_schema_json, created_at, updated_at FROM api_flows WHERE id = 2").fetch_one(&db).await.unwrap();
+    executor::execute_flow(&db, &reqwest::Client::new(), &check_flow, json!({})).await.unwrap();
+    let status: String = sqlx::query_scalar("SELECT status FROM flow_runs WHERE id = 2").fetch_one(&db).await.unwrap();
+    assert_eq!(status, "PASSED");
 }
 
 #[test]

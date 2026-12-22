@@ -1,6 +1,6 @@
 use axum::{
     body::Body,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{Request, StatusCode},
     response::Response,
     routing::{any, get, post, put},
@@ -18,7 +18,7 @@ use crate::{
     models::{ApiFlow, BackupDocument, BackupFlow, BackupProject, BackupSource, CredentialDeleteRequest, CredentialRequest, CreateFlow, CreateProject, CreateSource, DebugRequest, FlowNodeRun, FlowRun, InspectSource, Project, RunFlow, RuntimeConfig, SwaggerSource, TokenResolveRequest, UpdateProject, UpdateRuntimeConfig, UpdateSource},
     state::AppState,
 };
-use crate::{executor, swagger};
+use crate::{authenticators, executor, swagger};
 
 pub fn router(state: AppState) -> Router {
     let cors = CorsLayer::new()
@@ -34,6 +34,12 @@ pub fn router(state: AppState) -> Router {
         .allow_headers(Any);
     Router::new()
         .route("/health", get(health))
+        .route("/api/v1/tools/plugins", get(authenticators::list_plugins).post(authenticators::import_plugin))
+        .route("/api/v1/tools/plugins/template", get(authenticators::template))
+        .route("/api/v1/tools/plugins/{id}", put(authenticators::set_enabled).delete(authenticators::delete_plugin))
+        .route("/api/v1/tools/profiles", get(authenticators::list_profiles).post(authenticators::create_profile))
+        .route("/api/v1/tools/profiles/{id}", put(authenticators::update_profile).delete(authenticators::delete_profile))
+        .route("/api/v1/tools/profiles/{id}/run", post(authenticators::run_profile))
         .route("/api/v1/codex/capabilities", get(capabilities))
         .route("/api/v1/runtime/config", get(get_runtime_config).put(update_runtime_config))
         .route("/api/v1/projects", get(list_projects).post(create_project))
@@ -54,6 +60,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/projects/{project_id}/flows/{flow_id}", put(update_flow).get(get_flow).delete(delete_flow))
         .route("/api/v1/projects/{project_id}/flows/{flow_id}/validate", post(validate_project_flow))
         .route("/api/v1/projects/{project_id}/flows/{flow_id}/runs", post(run_project_flow).get(list_project_flow_runs))
+        .route("/api/v1/projects/{project_id}/flow-workspace/variables", get(list_flow_workspace_variables).delete(clear_flow_workspace_variables))
         .route("/api/v1/projects/{project_id}/flow-runs/{run_id}", get(get_project_flow_run))
         .route("/api/v1/sources/inspect", post(inspect_source))
         .route("/api/v1/projects/{project_id}/operations", get(list_operations))
@@ -248,7 +255,7 @@ fn source_base_url(source: &SwaggerSource, definition: &Value) -> Result<Url, Ap
 
 async fn export_backup(State(state): State<AppState>) -> Result<Json<BackupDocument>, AppError> {
     let projects = sqlx::query_as::<_, Project>("SELECT id, name, icon, description, base_path, header_filters, proxy_prefix, created_at, updated_at FROM projects ORDER BY id").fetch_all(&state.db).await?;
-    let sources = sqlx::query_as::<_, SwaggerSource>("SELECT id, project_id, name, url, auth_header, credential_ref, enabled, weight, route_prefix, source_type, cache_policy, authenticator_type, sso_session_url, sso_token_url, sso_app_id, sso_session_account_field, sso_session_app_id_field, sso_session_code_json_path, sso_token_session_code_field, sso_token_app_id_field, sso_token_json_path, fail_count, last_heartbeat_at, last_heartbeat_status, last_fetched_at, cached_swagger_json, cached_at, last_fetch_status, last_fetch_error, created_at, updated_at FROM swagger_sources ORDER BY id").fetch_all(&state.db).await?;
+    let sources = sqlx::query_as::<_, SwaggerSource>("SELECT id, project_id, name, url, auth_header, credential_ref, enabled, weight, route_prefix, source_type, cache_policy, authenticator_type, authenticator_profile_id, sso_session_url, sso_token_url, sso_app_id, sso_session_account_field, sso_session_app_id_field, sso_session_code_json_path, sso_token_session_code_field, sso_token_app_id_field, sso_token_json_path, fail_count, last_heartbeat_at, last_heartbeat_status, last_fetched_at, cached_swagger_json, cached_at, last_fetch_status, last_fetch_error, created_at, updated_at FROM swagger_sources ORDER BY id").fetch_all(&state.db).await?;
     let flows = sqlx::query_as::<_, ApiFlow>("SELECT id, project_id, name, description, definition_json, input_schema_json, created_at, updated_at FROM api_flows ORDER BY id").fetch_all(&state.db).await?;
     Ok(Json(BackupDocument {
         format: "swagger-local-workbench-backup".into(), version: 1, exported_at: chrono::Utc::now().to_rfc3339(),
@@ -258,8 +265,9 @@ async fn export_backup(State(state): State<AppState>) -> Result<Json<BackupDocum
     }))
 }
 
-async fn import_backup(State(state): State<AppState>, Json(backup): Json<BackupDocument>) -> Result<Json<Value>, AppError> {
+async fn import_backup(State(state): State<AppState>, Json(mut backup): Json<BackupDocument>) -> Result<Json<Value>, AppError> {
     if backup.format != "swagger-local-workbench-backup" || backup.version != 1 { return Err(AppError::InvalidInput("unsupported backup format".into())); }
+    for flow in &mut backup.flows { authenticators::bind_flow_tools(&state.db, &mut flow.definition, true).await?; }
     let mut project_ids = std::collections::HashMap::new();
     for project in &backup.projects {
         let requested_prefix = project.proxy_prefix.as_deref().map(normalize_proxy_prefix).transpose()?;
@@ -328,7 +336,7 @@ async fn call_mcp_tool(state: &AppState, params: &Value) -> Result<Value, AppErr
     match name {
         "list_api_operations" => {
             let project_id = args.get("project_id").and_then(Value::as_i64).ok_or_else(|| AppError::InvalidInput("project_id is required".into()))?;
-            let sources = sqlx::query_as::<_, SwaggerSource>("SELECT id, project_id, name, url, auth_header, credential_ref, enabled, weight, route_prefix, source_type, cache_policy, authenticator_type, sso_session_url, sso_token_url, sso_app_id, sso_session_account_field, sso_session_app_id_field, sso_session_code_json_path, sso_token_session_code_field, sso_token_app_id_field, sso_token_json_path, fail_count, last_heartbeat_at, last_heartbeat_status, last_fetched_at, cached_swagger_json, cached_at, last_fetch_status, last_fetch_error, created_at, updated_at FROM swagger_sources WHERE project_id = ? AND enabled = 1 ORDER BY weight DESC, id").bind(project_id).fetch_all(&state.db).await?;
+            let sources = sqlx::query_as::<_, SwaggerSource>("SELECT id, project_id, name, url, auth_header, credential_ref, enabled, weight, route_prefix, source_type, cache_policy, authenticator_type, authenticator_profile_id, sso_session_url, sso_token_url, sso_app_id, sso_session_account_field, sso_session_app_id_field, sso_session_code_json_path, sso_token_session_code_field, sso_token_app_id_field, sso_token_json_path, fail_count, last_heartbeat_at, last_heartbeat_status, last_fetched_at, cached_swagger_json, cached_at, last_fetch_status, last_fetch_error, created_at, updated_at FROM swagger_sources WHERE project_id = ? AND enabled = 1 ORDER BY weight DESC, id").bind(project_id).fetch_all(&state.db).await?;
             let mut operations = Vec::new();
             for source in sources {
                 let Some(cached) = source.cached_swagger_json else { continue; };
@@ -337,7 +345,7 @@ async fn call_mcp_tool(state: &AppState, params: &Value) -> Result<Value, AppErr
                 for (path, item) in paths {
                     if let Some(item) = item.as_object() { for (method, operation) in item {
                         if ["get", "post", "put", "patch", "delete", "head", "options"].contains(&method.as_str()) {
-                            operations.push(json!({"sourceId":source.id,"sourceName":source.name,"method":method.to_uppercase(),"path":path,"operationId":operation.get("operationId"),"summary":operation.get("summary"),"parameters":operation.get("parameters").cloned().unwrap_or_else(|| json!([]))}));
+                            operations.push(json!({"sourceId":source.id,"sourceName":source.name,"method":method.to_uppercase(),"path":path,"operationId":operation.get("operationId"),"summary":operation.get("summary"),"parameters":operation.get("parameters").cloned().unwrap_or_else(|| json!([])),"requestBody":operation.get("requestBody").cloned().unwrap_or_else(|| json!({})),"responses":operation.get("responses").cloned().unwrap_or_else(|| json!({}))}));
                         }
                     }}
                 }
@@ -400,14 +408,15 @@ async fn capabilities() -> Json<Value> {
     Json(json!({
         "service": "swagger-local-workbench",
         "version": "0.1",
-        "execution": {"deterministic": true, "arbitrary_script": false},
-        "nodeTypes": ["API_REQUEST", "DATA_TRANSFORM", "SET_VARIABLE", "ASSERT", "CONDITION", "FOR_EACH"],
+        "execution": {"deterministic": false, "arbitrary_script": true, "imported_js_tools": true, "tool_protocol": "silkbridge-tool-v1"},
+        "nodeTypes": ["API_REQUEST"],
+        "legacyNodeTypes": ["DATA_TRANSFORM", "SET_VARIABLE", "ASSERT", "CONDITION", "FOR_EACH", "TOOL", "CODE_RUN"],
         "tools": ["list_api_operations", "get_api_operation", "create_flow", "validate_flow", "run_flow", "get_flow_run"]
     }))
 }
 
 async fn list_operations(State(state): State<AppState>, Path(project_id): Path<i64>) -> Result<Json<Vec<crate::models::ApiOperation>>, AppError> {
-    let sources = sqlx::query_as::<_, SwaggerSource>("SELECT id, project_id, name, url, auth_header, credential_ref, enabled, weight, route_prefix, source_type, cache_policy, authenticator_type, sso_session_url, sso_token_url, sso_app_id, sso_session_account_field, sso_session_app_id_field, sso_session_code_json_path, sso_token_session_code_field, sso_token_app_id_field, sso_token_json_path, fail_count, last_heartbeat_at, last_heartbeat_status, last_fetched_at, cached_swagger_json, cached_at, last_fetch_status, last_fetch_error, created_at, updated_at FROM swagger_sources WHERE project_id = ? AND enabled = 1 ORDER BY weight DESC, id")
+    let sources = sqlx::query_as::<_, SwaggerSource>("SELECT id, project_id, name, url, auth_header, credential_ref, enabled, weight, route_prefix, source_type, cache_policy, authenticator_type, authenticator_profile_id, sso_session_url, sso_token_url, sso_app_id, sso_session_account_field, sso_session_app_id_field, sso_session_code_json_path, sso_token_session_code_field, sso_token_app_id_field, sso_token_json_path, fail_count, last_heartbeat_at, last_heartbeat_status, last_fetched_at, cached_swagger_json, cached_at, last_fetch_status, last_fetch_error, created_at, updated_at FROM swagger_sources WHERE project_id = ? AND enabled = 1 ORDER BY weight DESC, id")
         .bind(project_id).fetch_all(&state.db).await?;
     let mut operations = Vec::new();
     for source in sources {
@@ -418,7 +427,7 @@ async fn list_operations(State(state): State<AppState>, Path(project_id): Path<i
             let Some(item) = item.as_object() else { continue; };
             for (method, operation) in item {
                 if !["get", "post", "put", "patch", "delete", "head", "options"].contains(&method.as_str()) { continue; }
-                operations.push(crate::models::ApiOperation { source_id: source.id, source_name: source.name.clone(), method: method.to_uppercase(), path: path.clone(), operation_id: operation.get("operationId").and_then(Value::as_str).map(str::to_owned), summary: operation.get("summary").or_else(|| operation.get("description")).and_then(Value::as_str).map(str::to_owned), parameters: operation.get("parameters").cloned().unwrap_or_else(|| json!([])) });
+                operations.push(crate::models::ApiOperation { source_id: source.id, source_name: source.name.clone(), method: method.to_uppercase(), path: path.clone(), operation_id: operation.get("operationId").and_then(Value::as_str).map(str::to_owned), summary: operation.get("summary").or_else(|| operation.get("description")).and_then(Value::as_str).map(str::to_owned), parameters: operation.get("parameters").cloned().unwrap_or_else(|| json!([])), request_body: operation.get("requestBody").cloned().unwrap_or_else(|| json!({})), responses: operation.get("responses").cloned().unwrap_or_else(|| json!({})) });
             }
         }
     }
@@ -427,7 +436,7 @@ async fn list_operations(State(state): State<AppState>, Path(project_id): Path<i
 
 async fn merged_openapi(State(state): State<AppState>, Path(project_id): Path<i64>) -> Result<Json<Value>, AppError> {
     let project = get_project_record(&state.db, project_id).await?;
-    let sources = sqlx::query_as::<_, SwaggerSource>("SELECT id, project_id, name, url, auth_header, credential_ref, enabled, weight, route_prefix, source_type, cache_policy, authenticator_type, sso_session_url, sso_token_url, sso_app_id, sso_session_account_field, sso_session_app_id_field, sso_session_code_json_path, sso_token_session_code_field, sso_token_app_id_field, sso_token_json_path, fail_count, last_heartbeat_at, last_heartbeat_status, last_fetched_at, cached_swagger_json, cached_at, last_fetch_status, last_fetch_error, created_at, updated_at FROM swagger_sources WHERE project_id = ? AND enabled = 1 ORDER BY weight DESC, id").bind(project_id).fetch_all(&state.db).await?;
+    let sources = sqlx::query_as::<_, SwaggerSource>("SELECT id, project_id, name, url, auth_header, credential_ref, enabled, weight, route_prefix, source_type, cache_policy, authenticator_type, authenticator_profile_id, sso_session_url, sso_token_url, sso_app_id, sso_session_account_field, sso_session_app_id_field, sso_session_code_json_path, sso_token_session_code_field, sso_token_app_id_field, sso_token_json_path, fail_count, last_heartbeat_at, last_heartbeat_status, last_fetched_at, cached_swagger_json, cached_at, last_fetch_status, last_fetch_error, created_at, updated_at FROM swagger_sources WHERE project_id = ? AND enabled = 1 ORDER BY weight DESC, id").bind(project_id).fetch_all(&state.db).await?;
     let mut documents = Vec::new();
     let mut warnings = Vec::new();
     for source in sources {
@@ -612,7 +621,7 @@ async fn list_sources(
 ) -> Result<Json<Vec<SwaggerSource>>, AppError> {
     let sources = sqlx::query_as::<_, SwaggerSource>(
         "SELECT id, project_id, name, url, auth_header, credential_ref, enabled,
-                weight, route_prefix, source_type, cache_policy, authenticator_type,
+                weight, route_prefix, source_type, cache_policy, authenticator_type, authenticator_profile_id,
                 sso_session_url, sso_token_url, sso_app_id, sso_session_account_field,
                 sso_session_app_id_field, sso_session_code_json_path, sso_token_session_code_field,
                 sso_token_app_id_field, sso_token_json_path, fail_count, last_heartbeat_at,
@@ -632,6 +641,7 @@ async fn create_source(
     Json(input): Json<CreateSource>,
 ) -> Result<(StatusCode, Json<SwaggerSource>), AppError> {
     let name = input.name.trim();
+    authenticators::validate_binding(&state.db, input.authenticator_type.as_deref(), input.authenticator_profile_id).await?;
     validate_http_url(&input.url)?;
     if name.is_empty() {
         return Err(AppError::InvalidInput("source name cannot be empty".into()));
@@ -640,8 +650,8 @@ async fn create_source(
         crate::credentials::get_secret(reference)?;
     }
     let result = sqlx::query(
-        "INSERT INTO swagger_sources (project_id, name, url, auth_header, credential_ref, enabled, weight, route_prefix, source_type, cache_policy, authenticator_type, sso_session_url, sso_token_url, sso_app_id, sso_session_account_field, sso_session_app_id_field, sso_session_code_json_path, sso_token_session_code_field, sso_token_app_id_field, sso_token_json_path)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO swagger_sources (project_id, name, url, auth_header, credential_ref, enabled, weight, route_prefix, source_type, cache_policy, authenticator_type, authenticator_profile_id, sso_session_url, sso_token_url, sso_app_id, sso_session_account_field, sso_session_app_id_field, sso_session_code_json_path, sso_token_session_code_field, sso_token_app_id_field, sso_token_json_path)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(project_id)
     .bind(name)
@@ -653,7 +663,7 @@ async fn create_source(
     .bind(input.route_prefix)
     .bind(input.source_type.unwrap_or_else(|| "STABLE".into()))
     .bind(input.cache_policy.unwrap_or_else(|| "FALLBACK".into()))
-    .bind(input.authenticator_type.unwrap_or_else(|| "NONE".into()))
+    .bind(input.authenticator_type.unwrap_or_else(|| "NONE".into())).bind(input.authenticator_profile_id)
     .bind(input.sso_session_url).bind(input.sso_token_url).bind(input.sso_app_id)
     .bind(input.sso_session_account_field).bind(input.sso_session_app_id_field).bind(input.sso_session_code_json_path)
     .bind(input.sso_token_session_code_field).bind(input.sso_token_app_id_field).bind(input.sso_token_json_path)
@@ -665,12 +675,13 @@ async fn create_source(
 
 async fn update_source(State(state): State<AppState>, Path((project_id, source_id)): Path<(i64, i64)>, Json(input): Json<UpdateSource>) -> Result<Json<SwaggerSource>, AppError> {
     let name = input.name.trim();
+    authenticators::validate_binding(&state.db, input.authenticator_type.as_deref(), input.authenticator_profile_id).await?;
     validate_http_url(&input.url)?;
     if name.is_empty() { return Err(AppError::InvalidInput("source name cannot be empty".into())); }
-    sqlx::query("UPDATE swagger_sources SET name = ?, url = ?, auth_header = ?, credential_ref = ?, enabled = ?, weight = ?, route_prefix = ?, source_type = ?, cache_policy = ?, authenticator_type = ?, sso_session_url = ?, sso_token_url = ?, sso_app_id = ?, sso_session_account_field = ?, sso_session_app_id_field = ?, sso_session_code_json_path = ?, sso_token_session_code_field = ?, sso_token_app_id_field = ?, sso_token_json_path = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND project_id = ?")
+    sqlx::query("UPDATE swagger_sources SET name = ?, url = ?, auth_header = ?, credential_ref = ?, enabled = ?, weight = ?, route_prefix = ?, source_type = ?, cache_policy = ?, authenticator_type = ?, authenticator_profile_id = ?, sso_session_url = ?, sso_token_url = ?, sso_app_id = ?, sso_session_account_field = ?, sso_session_app_id_field = ?, sso_session_code_json_path = ?, sso_token_session_code_field = ?, sso_token_app_id_field = ?, sso_token_json_path = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND project_id = ?")
         .bind(name).bind(input.url).bind(input.auth_header).bind(input.credential_ref).bind(input.enabled.unwrap_or(true))
         .bind(input.weight.unwrap_or(0)).bind(input.route_prefix).bind(input.source_type.unwrap_or_else(|| "STABLE".into()))
-        .bind(input.cache_policy.unwrap_or_else(|| "FALLBACK".into())).bind(input.authenticator_type.unwrap_or_else(|| "NONE".into()))
+        .bind(input.cache_policy.unwrap_or_else(|| "FALLBACK".into())).bind(input.authenticator_type.unwrap_or_else(|| "NONE".into())).bind(input.authenticator_profile_id)
         .bind(input.sso_session_url).bind(input.sso_token_url).bind(input.sso_app_id).bind(input.sso_session_account_field)
         .bind(input.sso_session_app_id_field).bind(input.sso_session_code_json_path).bind(input.sso_token_session_code_field)
         .bind(input.sso_token_app_id_field).bind(input.sso_token_json_path).bind(source_id).bind(project_id).execute(&state.db).await?;
@@ -682,8 +693,13 @@ async fn delete_source(State(state): State<AppState>, Path((project_id, source_i
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn heartbeat_sources(State(state): State<AppState>, Path(project_id): Path<i64>) -> Result<Json<Vec<SwaggerSource>>, AppError> {
-    let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM swagger_sources WHERE project_id = ? AND enabled = 1").bind(project_id).fetch_all(&state.db).await?;
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HeartbeatQuery { source_id: Option<i64> }
+
+async fn heartbeat_sources(State(state): State<AppState>, Path(project_id): Path<i64>, Query(query): Query<HeartbeatQuery>) -> Result<Json<Vec<SwaggerSource>>, AppError> {
+    if let Some(source_id) = query.source_id { source_by_project(&state.db, project_id, source_id).await?; }
+    let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM swagger_sources WHERE project_id = ? AND enabled = 1 AND (? IS NULL OR id = ?)").bind(project_id).bind(query.source_id).bind(query.source_id).fetch_all(&state.db).await?;
     let mut jobs = JoinSet::new();
     for source_id in ids {
         let state = state.clone();
@@ -704,37 +720,50 @@ async fn heartbeat_sources(State(state): State<AppState>, Path(project_id): Path
                 .bind(error).bind(source_id).bind(project_id).execute(&state.db).await;
         }
     }
-    let sources = sqlx::query_as::<_, SwaggerSource>("SELECT id, project_id, name, url, auth_header, credential_ref, enabled, weight, route_prefix, source_type, cache_policy, authenticator_type, sso_session_url, sso_token_url, sso_app_id, sso_session_account_field, sso_session_app_id_field, sso_session_code_json_path, sso_token_session_code_field, sso_token_app_id_field, sso_token_json_path, fail_count, last_heartbeat_at, last_heartbeat_status, last_fetched_at, cached_swagger_json, cached_at, last_fetch_status, last_fetch_error, created_at, updated_at FROM swagger_sources WHERE project_id = ? ORDER BY weight DESC, id").bind(project_id).fetch_all(&state.db).await?;
+    let sources = sqlx::query_as::<_, SwaggerSource>("SELECT id, project_id, name, url, auth_header, credential_ref, enabled, weight, route_prefix, source_type, cache_policy, authenticator_type, authenticator_profile_id, sso_session_url, sso_token_url, sso_app_id, sso_session_account_field, sso_session_app_id_field, sso_session_code_json_path, sso_token_session_code_field, sso_token_app_id_field, sso_token_json_path, fail_count, last_heartbeat_at, last_heartbeat_status, last_fetched_at, cached_swagger_json, cached_at, last_fetch_status, last_fetch_error, created_at, updated_at FROM swagger_sources WHERE project_id = ? ORDER BY weight DESC, id").bind(project_id).fetch_all(&state.db).await?;
     Ok(Json(sources))
 }
 
 async fn resolve_authenticator_token(State(state): State<AppState>, Path(project_id): Path<i64>, Json(input): Json<TokenResolveRequest>) -> Result<Json<Value>, AppError> {
-    let source_id = input.source_id.ok_or_else(|| AppError::InvalidInput("请选择需要认证的 Swagger 来源".into()))?;
+    let invocation = input.input.unwrap_or_else(|| if input.account.is_empty() { json!({}) } else { json!({"account":input.account}) });
+    if !invocation.is_object() { return Err(AppError::InvalidInput("认证器 input 必须为对象".into())); }
+    let account_value = invocation.get("account").and_then(Value::as_str).unwrap_or(&input.account).trim().to_owned();
+    let account = account_value.as_str();
+    if let Some(profile_id) = input.profile_id {
+        // Roles choose a global tool profile directly, independently of API environments.
+        sqlx::query_scalar::<_, i64>("SELECT id FROM projects WHERE id = ?")
+            .bind(project_id).fetch_optional(&state.db).await?
+            .ok_or_else(|| AppError::InvalidInput("项目不存在".into()))?;
+        let output = authenticators::execute_profile(&state, profile_id, invocation).await?;
+        return authenticators::token_result(output, account, input.token_header.filter(|v| !v.trim().is_empty())).map(Json);
+    }
+    // Legacy clients and backups can still resolve using their source configuration.
+    let source_id = input.source_id.ok_or_else(|| AppError::InvalidInput("请选择角色使用的认证器参数方案".into()))?;
     let source = source_by_project(&state.db, project_id, source_id).await?;
-    if !source.authenticator_type.eq_ignore_ascii_case("SSO_TWO_STEP") { return Err(AppError::InvalidInput(format!("当前来源未启用两阶段 SSO 认证器: {}", source.name))); }
-    let account = input.account.trim();
-    if account.is_empty() { return Err(AppError::InvalidInput("请求授权账号名为空".into())); }
-    let session_url = required(&source.sso_session_url, "Session URL", &source.name)?;
-    let token_url = required(&source.sso_token_url, "Token URL", &source.name)?;
-    let app_id = required(&source.sso_app_id, "App ID", &source.name)?;
-    validate_http_url(&session_url)?;
-    validate_http_url(&token_url)?;
-    let session_account_field = source.sso_session_account_field.as_deref().filter(|v| !v.is_empty()).unwrap_or("userId");
-    let session_app_field = source.sso_session_app_id_field.as_deref().filter(|v| !v.is_empty()).unwrap_or("sso_app");
-    let mut session_request = state.http.post(&session_url).query(&[(session_account_field, account)]);
-    session_request = session_request.header(session_app_field, &app_id);
-    let session_json = session_request.send().await?.error_for_status()?.json::<Value>().await?;
-    let session_path = source.sso_session_code_json_path.as_deref().filter(|v| !v.is_empty()).unwrap_or("sessionCode");
-    let session_code = read_dot_path(&session_json, session_path).and_then(value_to_string).ok_or_else(|| AppError::InvalidInput("SESSION令牌获取失败，请检查认证器配置".into()))?;
-    let token_session_field = source.sso_token_session_code_field.as_deref().filter(|v| !v.is_empty()).unwrap_or("sessionCode");
-    let token_app_field = source.sso_token_app_id_field.as_deref().filter(|v| !v.is_empty()).unwrap_or("sso_app");
-    let mut token_request = state.http.post(&token_url).query(&[(token_session_field, session_code.as_str())]);
-    token_request = token_request.header(token_app_field, &app_id);
-    let token_json = token_request.send().await?.error_for_status()?.json::<Value>().await?;
-    let token_path = source.sso_token_json_path.as_deref().filter(|v| !v.is_empty()).unwrap_or("token");
-    let token = read_dot_path(&token_json, token_path).and_then(value_to_string).ok_or_else(|| AppError::InvalidInput("TOKEN令牌获取失败，请检查认证器配置".into()))?;
-    let header = input.token_header.filter(|v| !v.trim().is_empty()).or(source.auth_header.clone()).unwrap_or_else(|| "Authorization".into());
-    Ok(Json(json!({"account":account,"name":account,"tokenHeader":header,"token":token,"mode":"AUTHENTICATOR","refreshedAt":chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()})))
+    let header = input.token_header.filter(|v| !v.trim().is_empty()).or(source.auth_header.clone());
+    let output = if source.authenticator_type == "JS_PLUGIN" {
+        let id = source.authenticator_profile_id.ok_or_else(|| AppError::InvalidInput("请选择认证器参数方案".into()))?;
+        authenticators::execute_profile(&state, id, invocation).await?
+    } else if source.authenticator_type.eq_ignore_ascii_case("SSO_TWO_STEP") {
+        // Preserve legacy source fields while using the same JS runtime as imported plugins.
+        let params = json!({
+            "sessionUrl": required(&source.sso_session_url,"Session URL",&source.name)?,
+            "tokenUrl": required(&source.sso_token_url,"Token URL",&source.name)?,
+            "appId": required(&source.sso_app_id,"App ID",&source.name)?,
+            "sessionAccountField": legacy_field(&source.sso_session_account_field,"userId"),
+            "sessionAppField": legacy_field(&source.sso_session_app_id_field,"sso_app"),
+            "sessionCodePath": legacy_field(&source.sso_session_code_json_path,"sessionCode"),
+            "tokenSessionField": legacy_field(&source.sso_token_session_code_field,"sessionCode"),
+            "tokenAppField": legacy_field(&source.sso_token_app_id_field,"sso_app"),
+            "tokenPath": legacy_field(&source.sso_token_json_path,"token")
+        });
+        authenticators::execute_script(state.http.clone(), authenticators::SSO_TEMPLATE.into(), params.as_object().unwrap().clone(), json!({"account":account})).await?
+    } else { return Err(AppError::InvalidInput("当前环境未启用认证器".into())); };
+    authenticators::token_result(output, account, header).map(Json)
+}
+
+fn legacy_field<'a>(value: &'a Option<String>, default: &'a str) -> &'a str {
+    value.as_deref().filter(|v| !v.is_empty()).unwrap_or(default)
 }
 
 fn required(value: &Option<String>, label: &str, source_name: &str) -> Result<String, AppError> {
@@ -742,16 +771,8 @@ fn required(value: &Option<String>, label: &str, source_name: &str) -> Result<St
         .ok_or_else(|| AppError::InvalidInput(format!("来源“{source_name}”的认证器未配置: {label}")))
 }
 
-fn read_dot_path<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
-    path.split('.').try_fold(value, |current, segment| current.get(segment))
-}
-
-fn value_to_string(value: &Value) -> Option<String> {
-    value.as_str().map(str::to_owned).or_else(|| (!value.is_null() && !value.is_object() && !value.is_array()).then(|| value.to_string()))
-}
-
 async fn source_by_project(db: &SqlitePool, project_id: i64, source_id: i64) -> Result<SwaggerSource, AppError> {
-    Ok(sqlx::query_as::<_, SwaggerSource>("SELECT id, project_id, name, url, auth_header, credential_ref, enabled, weight, route_prefix, source_type, cache_policy, authenticator_type, sso_session_url, sso_token_url, sso_app_id, sso_session_account_field, sso_session_app_id_field, sso_session_code_json_path, sso_token_session_code_field, sso_token_app_id_field, sso_token_json_path, fail_count, last_heartbeat_at, last_heartbeat_status, last_fetched_at, cached_swagger_json, cached_at, last_fetch_status, last_fetch_error, created_at, updated_at FROM swagger_sources WHERE id = ? AND project_id = ?")
+    Ok(sqlx::query_as::<_, SwaggerSource>("SELECT id, project_id, name, url, auth_header, credential_ref, enabled, weight, route_prefix, source_type, cache_policy, authenticator_type, authenticator_profile_id, sso_session_url, sso_token_url, sso_app_id, sso_session_account_field, sso_session_app_id_field, sso_session_code_json_path, sso_token_session_code_field, sso_token_app_id_field, sso_token_json_path, fail_count, last_heartbeat_at, last_heartbeat_status, last_fetched_at, cached_swagger_json, cached_at, last_fetch_status, last_fetch_error, created_at, updated_at FROM swagger_sources WHERE id = ? AND project_id = ?")
         .bind(source_id).bind(project_id).fetch_one(db).await?)
 }
 
@@ -938,14 +959,14 @@ fn swagger_url_candidates(url: &str) -> Vec<String> {
 }
 
 async fn source_definition(State(state): State<AppState>, Path((project_id, source_id)): Path<(i64, i64)>) -> Result<Json<Value>, AppError> {
-    let source = sqlx::query_as::<_, SwaggerSource>("SELECT id, project_id, name, url, auth_header, credential_ref, enabled, weight, route_prefix, source_type, cache_policy, authenticator_type, sso_session_url, sso_token_url, sso_app_id, sso_session_account_field, sso_session_app_id_field, sso_session_code_json_path, sso_token_session_code_field, sso_token_app_id_field, sso_token_json_path, fail_count, last_heartbeat_at, last_heartbeat_status, last_fetched_at, cached_swagger_json, cached_at, last_fetch_status, last_fetch_error, created_at, updated_at FROM swagger_sources WHERE id = ? AND project_id = ?")
+    let source = sqlx::query_as::<_, SwaggerSource>("SELECT id, project_id, name, url, auth_header, credential_ref, enabled, weight, route_prefix, source_type, cache_policy, authenticator_type, authenticator_profile_id, sso_session_url, sso_token_url, sso_app_id, sso_session_account_field, sso_session_app_id_field, sso_session_code_json_path, sso_token_session_code_field, sso_token_app_id_field, sso_token_json_path, fail_count, last_heartbeat_at, last_heartbeat_status, last_fetched_at, cached_swagger_json, cached_at, last_fetch_status, last_fetch_error, created_at, updated_at FROM swagger_sources WHERE id = ? AND project_id = ?")
         .bind(source_id).bind(project_id).fetch_one(&state.db).await?;
     let definition = if let Some(cached) = source.cached_swagger_json { serde_json::from_str(&cached).map_err(|error| AppError::Execution(error.to_string()))? } else { return Err(AppError::InvalidInput("source has no cache; call refresh first".into())); };
     Ok(Json(definition))
 }
 
 async fn debug_request(State(state): State<AppState>, Path(project_id): Path<i64>, Json(input): Json<DebugRequest>) -> Result<Json<Value>, AppError> {
-    let source = sqlx::query_as::<_, SwaggerSource>("SELECT id, project_id, name, url, auth_header, credential_ref, enabled, weight, route_prefix, source_type, cache_policy, authenticator_type, sso_session_url, sso_token_url, sso_app_id, sso_session_account_field, sso_session_app_id_field, sso_session_code_json_path, sso_token_session_code_field, sso_token_app_id_field, sso_token_json_path, fail_count, last_heartbeat_at, last_heartbeat_status, last_fetched_at, cached_swagger_json, cached_at, last_fetch_status, last_fetch_error, created_at, updated_at FROM swagger_sources WHERE id = ? AND project_id = ?")
+    let source = sqlx::query_as::<_, SwaggerSource>("SELECT id, project_id, name, url, auth_header, credential_ref, enabled, weight, route_prefix, source_type, cache_policy, authenticator_type, authenticator_profile_id, sso_session_url, sso_token_url, sso_app_id, sso_session_account_field, sso_session_app_id_field, sso_session_code_json_path, sso_token_session_code_field, sso_token_app_id_field, sso_token_json_path, fail_count, last_heartbeat_at, last_heartbeat_status, last_fetched_at, cached_swagger_json, cached_at, last_fetch_status, last_fetch_error, created_at, updated_at FROM swagger_sources WHERE id = ? AND project_id = ?")
         .bind(input.source_id).bind(project_id).fetch_one(&state.db).await?;
     let definition: Value = source.cached_swagger_json.as_deref()
         .map(serde_json::from_str).transpose().map_err(|error| AppError::Execution(error.to_string()))?
@@ -955,7 +976,10 @@ async fn debug_request(State(state): State<AppState>, Path(project_id): Path<i64
         Url::parse(server).or_else(|_| Url::parse(&source.url).and_then(|document_url| document_url.join(server)))
             .map_err(|error| AppError::InvalidInput(format!("invalid API server URL: {error}")))?
     } else if let Some(host) = definition.get("host").and_then(Value::as_str) {
-        let scheme = definition.get("schemes").and_then(Value::as_array).and_then(|items| items.first()).and_then(Value::as_str).unwrap_or("https");
+        // Swagger 2 documents often omit `schemes`; keep the registered
+        // environment protocol instead of silently upgrading HTTP to HTTPS.
+        let source_scheme = Url::parse(&source.url).ok().map(|url| url.scheme().to_owned());
+        let scheme = definition.get("schemes").and_then(Value::as_array).and_then(|items| items.first()).and_then(Value::as_str).or(source_scheme.as_deref()).unwrap_or("https");
         let base_path = definition.get("basePath").and_then(Value::as_str).unwrap_or("/");
         Url::parse(&format!("{scheme}://{host}{base_path}"))
             .map_err(|error| AppError::InvalidInput(format!("invalid Swagger host: {error}")))?
@@ -990,13 +1014,23 @@ async fn list_flows(State(state): State<AppState>, Path(project_id): Path<i64>) 
     Ok(Json(sqlx::query_as::<_, ApiFlow>("SELECT id, project_id, name, description, definition_json, input_schema_json, created_at, updated_at FROM api_flows WHERE project_id = ? ORDER BY id").bind(project_id).fetch_all(&state.db).await?))
 }
 
+async fn list_flow_workspace_variables(State(state): State<AppState>, Path(project_id): Path<i64>) -> Result<Json<Value>, AppError> {
+    Ok(Json(Value::Object(executor::workspace_variables(&state.db, project_id).await?)))
+}
+
+async fn clear_flow_workspace_variables(State(state): State<AppState>, Path(project_id): Path<i64>) -> Result<StatusCode, AppError> {
+    sqlx::query("DELETE FROM flow_workspace_variables WHERE project_id = ?").bind(project_id).execute(&state.db).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn get_flow(State(state): State<AppState>, Path((project_id, flow_id)): Path<(i64, i64)>) -> Result<Json<ApiFlow>, AppError> {
     Ok(Json(flow_by_project(&state.db, project_id, flow_id).await?))
 }
 
-async fn create_flow(State(state): State<AppState>, Path(project_id): Path<i64>, Json(input): Json<CreateFlow>) -> Result<(StatusCode, Json<ApiFlow>), AppError> {
+async fn create_flow(State(state): State<AppState>, Path(project_id): Path<i64>, Json(mut input): Json<CreateFlow>) -> Result<(StatusCode, Json<ApiFlow>), AppError> {
     let name = input.name.trim();
     if name.is_empty() { return Err(AppError::InvalidInput("flow name cannot be empty".into())); }
+    authenticators::bind_flow_tools(&state.db, &mut input.definition, false).await?;
     let errors = executor::validate_definition(&input.definition);
     if !errors.is_empty() { return Err(AppError::InvalidInput(errors.join("; "))); }
     let result = sqlx::query("INSERT INTO api_flows (project_id, name, description, definition_json, input_schema_json) VALUES (?, ?, ?, ?, ?)")
@@ -1007,7 +1041,8 @@ async fn create_flow(State(state): State<AppState>, Path(project_id): Path<i64>,
     Ok((StatusCode::CREATED, Json(flow_by_id(&state.db, result.last_insert_rowid()).await?)))
 }
 
-async fn update_flow(State(state): State<AppState>, Path((project_id, flow_id)): Path<(i64, i64)>, Json(input): Json<CreateFlow>) -> Result<Json<ApiFlow>, AppError> {
+async fn update_flow(State(state): State<AppState>, Path((project_id, flow_id)): Path<(i64, i64)>, Json(mut input): Json<CreateFlow>) -> Result<Json<ApiFlow>, AppError> {
+    authenticators::bind_flow_tools(&state.db, &mut input.definition, false).await?;
     let errors = executor::validate_definition(&input.definition);
     if !errors.is_empty() { return Err(AppError::InvalidInput(errors.join("; "))); }
     sqlx::query("UPDATE api_flows SET name = ?, description = ?, definition_json = ?, input_schema_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND project_id = ?")
@@ -1071,7 +1106,7 @@ async fn get_project_run_payload(db: &SqlitePool, project_id: i64, run_id: i64) 
 
 async fn source_by_id(db: &SqlitePool, id: i64) -> Result<SwaggerSource, AppError> {
     Ok(sqlx::query_as::<_, SwaggerSource>(
-        "SELECT id, project_id, name, url, auth_header, credential_ref, enabled, weight, route_prefix, source_type, cache_policy, authenticator_type, sso_session_url, sso_token_url, sso_app_id, sso_session_account_field, sso_session_app_id_field, sso_session_code_json_path, sso_token_session_code_field, sso_token_app_id_field, sso_token_json_path, fail_count, last_heartbeat_at, last_heartbeat_status, last_fetched_at, cached_swagger_json, cached_at, last_fetch_status, last_fetch_error, created_at, updated_at FROM swagger_sources WHERE id = ?",
+        "SELECT id, project_id, name, url, auth_header, credential_ref, enabled, weight, route_prefix, source_type, cache_policy, authenticator_type, authenticator_profile_id, sso_session_url, sso_token_url, sso_app_id, sso_session_account_field, sso_session_app_id_field, sso_session_code_json_path, sso_token_session_code_field, sso_token_app_id_field, sso_token_json_path, fail_count, last_heartbeat_at, last_heartbeat_status, last_fetched_at, cached_swagger_json, cached_at, last_fetch_status, last_fetch_error, created_at, updated_at FROM swagger_sources WHERE id = ?",
     )
     .bind(id)
     .fetch_one(db)

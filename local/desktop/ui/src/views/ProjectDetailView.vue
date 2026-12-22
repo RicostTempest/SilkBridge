@@ -527,11 +527,11 @@
                 @click.capture="handleDebugShellClick"
                 @keydown.capture="handleDebugShellKeydown"
               >
-                <div class="debug-grid">
+                <div ref="debugGridRef" class="debug-grid" :style="debugGridStyle">
                   <section :key="activeOperation.key" class="debug-editor">
                     <div v-if="activeOperation.pathParameters.length" class="request-input-group">
                       <h3>Path</h3>
-                      <div class="request-input-grid">
+                      <div class="request-input-grid" :style="requestGridStyle(activeOperation.pathParameters.length)">
                         <label v-for="parameter in activeOperation.pathParameters" :key="`path:${parameter.name}`" class="request-field">
                           <span>{{ parameter.name }} <em v-if="parameter.required">*</em></span>
                           <el-input
@@ -547,7 +547,7 @@
                       <div class="inline-title">
                         <h3>Header</h3>
                       </div>
-                      <div class="request-input-grid">
+                      <div class="request-input-grid" :style="requestGridStyle(activeDebugHeaderParameters.length)">
                         <label v-for="parameter in activeDebugHeaderParameters" :key="`header:${parameter.name}`" class="request-field">
                           <span>{{ parameter.name }} <em v-if="parameter.required">*</em></span>
                           <el-input
@@ -561,7 +561,7 @@
 
                     <div v-if="activeOperation.queryParameters.length" class="request-input-group">
                       <h3>Query</h3>
-                      <div class="request-input-grid">
+                      <div class="request-input-grid" :style="requestGridStyle(activeOperation.queryParameters.length)">
                         <label v-for="parameter in activeOperation.queryParameters" :key="`query:${parameter.name}`" class="request-field">
                           <span>{{ parameter.name }} <em v-if="parameter.required">*</em></span>
                           <el-input
@@ -583,6 +583,20 @@
                     </div>
 
                   </section>
+
+                  <button
+                    type="button"
+                    class="debug-resizer"
+                    role="separator"
+                    aria-label="调整请求和响应区域宽度"
+                    aria-orientation="vertical"
+                    :aria-valuenow="Math.round(debugSplitPercent)"
+                    aria-valuemin="30"
+                    aria-valuemax="70"
+                    title="拖动调整左右宽度"
+                    @pointerdown="startDebugResize"
+                    @keydown="handleDebugResizeKeydown"
+                  ><span aria-hidden="true"></span></button>
 
                   <section class="debug-response">
                     <div class="response-preview-header">
@@ -631,233 +645,6 @@
       </main>
     </section>
 
-    <el-drawer v-model="configDrawerVisible" title="项目设置" size="min(760px, 100vw)" class="project-settings-drawer">
-      <el-tabs v-model="activeConfigTab">
-        <el-tab-pane label="环境管理" name="sources">
-          <div class="config-toolbar">
-            <span aria-hidden="true"></span>
-            <div class="toolbar">
-              <el-button :icon="RefreshCw" :loading="configSourcesLoading" @click="loadConfigSources">刷新</el-button>
-              <el-button type="primary" @click="addDraftSource">
-                <Plus :size="16" />
-                添加来源
-              </el-button>
-            </div>
-          </div>
-          <div class="source-editor-list drawer-source-list source-card-list">
-            <div v-for="(source, index) in sourceDrafts" :key="source.localId" class="source-config-card">
-              <div class="source-config-card-head">
-                <div class="source-config-name">
-                  <span>环境名称</span>
-                  <el-input v-model="source.name" :placeholder="source.id ? `环境 ${index + 1}` : '添加新环境'" />
-                </div>
-                <div class="source-config-card-controls">
-                  <el-switch v-model="source.enabled" active-text="开启" />
-                  <el-button :icon="Minus" title="删除来源" aria-label="删除来源" circle @click="deleteSourceCard(source)" />
-                </div>
-              </div>
-              <div class="source-config-card-body">
-                <label class="source-config-field">
-                  <span>API 文档 URL</span>
-                  <el-input v-model="source.url" placeholder="API 文档 URL" />
-                </label>
-                <label class="source-config-field">
-                  <span>Token Header 名称</span>
-                  <el-input v-model="source.authHeader" placeholder="例如 ktoken、Authorization" />
-                </label>
-                <label class="source-config-field">
-                  <span>环境类型</span>
-                  <el-select v-model="source.sourceType" @change="syncSourceCachePolicy(source)">
-                    <el-option label="服务器" value="STABLE" />
-                    <el-option label="研发本地" value="DEV" />
-                  </el-select>
-                </label>
-                <label class="source-config-field">
-                  <span>缓存策略</span>
-                  <el-select v-model="source.cachePolicy">
-                    <el-option label="严格实时" value="STRICT" :disabled="source.sourceType === 'DEV'" />
-                    <el-option label="失败用缓存" value="FALLBACK" />
-                    <el-option label="失败跳过" value="OPTIONAL" />
-                  </el-select>
-                </label>
-                <label class="source-config-field">
-                  <span class="source-config-label">
-                    权重
-                    <el-tooltip content="数字越大，权重越高。" effect="light" placement="top" :show-after="180">
-                      <button type="button" class="field-help-icon" aria-label="权重说明">
-                        <HelpCircle :size="14" />
-                      </button>
-                    </el-tooltip>
-                  </span>
-                  <el-input-number v-model="source.weight" :min="-999" :max="999" controls-position="right" />
-                </label>
-                <section class="source-authenticator-config">
-                  <div class="source-authenticator-head">
-                    <div>
-                      <strong>认证器</strong>
-                      <span>按当前 Swagger 来源获取调试 Token</span>
-                    </div>
-                    <el-select v-model="source.authenticatorType" class="authenticator-type-select">
-                      <el-option label="不启用" value="NONE" />
-                      <el-option label="两阶段 SSO" value="SSO_TWO_STEP" />
-                    </el-select>
-                  </div>
-                  <template v-if="source.authenticatorType === 'SSO_TWO_STEP'">
-                    <div class="source-authenticator-fields">
-                      <label class="source-config-field source-config-field-wide"><span>Session URL</span><el-input v-model="source.ssoSessionUrl" placeholder="https://sso.example.com/session" /></label>
-                      <label class="source-config-field source-config-field-wide"><span>Token URL</span><el-input v-model="source.ssoTokenUrl" placeholder="https://sso.example.com/token" /></label>
-                      <label class="source-config-field"><span>App ID</span><el-input v-model="source.ssoAppId" placeholder="SSO 应用标识" /></label>
-                      <label class="source-config-field"><span>测试账号</span><el-input v-model="source.authenticatorAccount" placeholder="不保存，仅用于连接测试" /></label>
-                    </div>
-                    <button type="button" class="authenticator-advanced-toggle" :aria-expanded="source.authenticatorAdvancedOpen" @click="source.authenticatorAdvancedOpen = !source.authenticatorAdvancedOpen">
-                      <ChevronDown :size="14" :class="{ rotated: source.authenticatorAdvancedOpen }" />
-                      高级协议配置
-                    </button>
-                    <div v-if="source.authenticatorAdvancedOpen" class="source-authenticator-fields advanced">
-                      <label class="source-config-field"><span>Session 账号 Query 参数</span><el-input v-model="source.ssoSessionAccountField" placeholder="userId" /></label>
-                      <label class="source-config-field"><span>Session App ID Header</span><el-input v-model="source.ssoSessionAppIdField" placeholder="sso_app" /></label>
-                      <label class="source-config-field"><span>Session Code 响应路径</span><el-input v-model="source.ssoSessionCodeJsonPath" placeholder="sessionCode 或 data.sessionCode" /></label>
-                      <label class="source-config-field"><span>Token Code Query 参数</span><el-input v-model="source.ssoTokenSessionCodeField" placeholder="sessionCode" /></label>
-                      <label class="source-config-field"><span>Token App ID Header</span><el-input v-model="source.ssoTokenAppIdField" placeholder="sso_app" /></label>
-                      <label class="source-config-field"><span>Token 响应路径</span><el-input v-model="source.ssoTokenJsonPath" placeholder="token 或 data.token" /></label>
-                    </div>
-                  </template>
-                </section>
-              </div>
-              <div class="source-config-card-footer">
-                <div class="source-config-status">
-                  <el-tag v-if="source.status === 'ok'" type="success" effect="plain">{{ source.message }}</el-tag>
-                  <el-tag v-else-if="source.status === 'warning'" type="warning" effect="plain">{{ source.message }}</el-tag>
-                  <el-tag v-else-if="source.status === 'error'" type="danger" effect="plain">{{ source.message }}</el-tag>
-                  <el-tag v-else-if="source.status === 'checking'" type="warning" effect="plain">检测中</el-tag>
-                </div>
-                <div class="source-editor-actions">
-                  <el-button v-if="source.authenticatorType === 'SSO_TWO_STEP'" :icon="RefreshCw" :loading="source.status === 'testing-authenticator'" @click="testSourceAuthenticator(source)">保存并测试认证器</el-button>
-                  <el-button type="primary" :loading="source.status === 'saving'" @click="saveSourceCard(source)">保存</el-button>
-                  <el-button :loading="source.status === 'checking'" @click="checkDraftSource(source)">测试连接</el-button>
-                </div>
-              </div>
-            </div>
-            <el-empty v-if="!sourceDrafts.length" description="还没有绑定 Swagger 地址" />
-          </div>
-        </el-tab-pane>
-        <el-tab-pane label="请求过滤" name="headers">
-          <RequestFilterTable v-model="requestFilterDraft" :preview="previewRequestFilter" />
-          <div class="header-filter-actions">
-            <el-button type="primary" @click="saveRequestFilters">保存请求过滤</el-button>
-          </div>
-        </el-tab-pane>
-        <el-tab-pane label="鉴权配置" name="tokens">
-          <div class="token-env-toolbar">
-            <el-select v-model="tokenEditingSourceId" class="environment-select" @change="loadTokenProfilesForEditing">
-              <el-option v-for="source in enabledSources" :key="source.id" :label="source.name" :value="String(source.id)" />
-            </el-select>
-            <el-select v-model="tokenImportSourceId" class="environment-select" placeholder="从其他环境导入">
-              <el-option v-for="source in enabledSources.filter((item) => String(item.id) !== tokenEditingSourceId)" :key="source.id" :label="source.name" :value="String(source.id)" />
-            </el-select>
-            <el-button @click="importTokensFromSource">导入</el-button>
-            <el-button type="primary" @click="addTokenProfile('BOUND')">
-              <Plus :size="16" />
-              绑定模式
-            </el-button>
-            <el-tooltip :disabled="tokenEditingSourceAuthenticatorEnabled" content="请先在当前 Swagger 来源中启用并配置两阶段 SSO" effect="light" placement="bottom">
-              <span>
-                <el-button type="primary" :disabled="!tokenEditingSourceAuthenticatorEnabled" @click="addTokenProfile('AUTHENTICATOR')">
-                  <RefreshCw :size="16" />
-                  认证器模式
-                </el-button>
-              </span>
-            </el-tooltip>
-          </div>
-          <div class="token-editor-list drawer-token-list token-card-list">
-            <div v-for="profile in tokenProfiles" :key="profile.id" class="source-config-card token-config-card" :class="{ 'is-active': profile.id === activeTokenId }">
-              <div class="source-config-card-head">
-                <div class="source-config-name token-config-name">
-                  <span>用户对象</span>
-                  <el-input
-                    v-model="profile.name"
-                    autocomplete="off"
-                    :name="`token-profile-name-${profile.id}`"
-                    placeholder="例如默认角色、门诊医生、质控账号"
-                  />
-                </div>
-                <div class="source-config-card-controls token-config-card-controls">
-                  <el-tag :type="profile.mode === 'AUTHENTICATOR' ? 'success' : 'info'" effect="plain">{{ tokenModeLabel(profile.mode) }}</el-tag>
-                  <el-tag v-if="profile.id === activeTokenId" type="primary" effect="plain">当前使用</el-tag>
-                  <el-button :icon="Minus" title="移除 Token" aria-label="移除 Token" circle @click="removeTokenProfile(profile)" />
-                </div>
-              </div>
-              <div class="source-config-card-body token-config-card-body">
-                <label class="source-config-field">
-                  <span>Token Header 名称</span>
-                  <el-input
-                    v-model="profile.header"
-                    autocomplete="off"
-                    :name="`token-profile-header-${profile.id}`"
-                    placeholder="例如 Authorization、Ktoken、Access-Token"
-                  />
-                </label>
-                <label v-if="profile.mode === 'AUTHENTICATOR'" class="source-config-field">
-                  <span>授权账号</span>
-                  <el-input
-                    v-model="profile.account"
-                    autocomplete="off"
-                    :name="`token-profile-account-${profile.id}`"
-                    placeholder="输入 SSO 授权账号"
-                  />
-                </label>
-                <label class="source-config-field">
-                  <span>Token 值</span>
-                  <el-input
-                    v-model="profile.token"
-                    type="text"
-                    autocomplete="off"
-                    :disabled="profile.mode === 'AUTHENTICATOR'"
-                    :name="`token-profile-value-${profile.id}`"
-                    :input-style="tokenInputStyle(profile.id)"
-                    :placeholder="profile.mode === 'AUTHENTICATOR' ? '点击刷新从认证器获取 Token' : '输入当前角色对应的 Token 值'"
-                  >
-                    <template #suffix>
-                      <button
-                        type="button"
-                        class="token-visibility-toggle"
-                        :aria-label="isTokenVisible(profile.id) ? '隐藏 Token' : '显示 Token'"
-                        @click="toggleTokenVisibility(profile.id)"
-                      >
-                        <component :is="isTokenVisible(profile.id) ? EyeOff : Eye" :size="16" />
-                      </button>
-                    </template>
-                  </el-input>
-                </label>
-              </div>
-              <div class="source-config-card-footer token-config-card-footer">
-                <div class="source-config-status">
-                  <span class="muted">{{ tokenProfileMeta(profile) }}</span>
-                </div>
-                <div class="source-editor-actions">
-                  <el-button
-                    v-if="profile.mode === 'AUTHENTICATOR'"
-                    :icon="RefreshCw"
-                    :loading="profile.status === 'refreshing'"
-                    @click="refreshAuthenticatorToken(profile)"
-                  >
-                    刷新 Token
-                  </el-button>
-                  <el-button type="primary" :icon="Check" @click="saveTokenProfile(profile)">保存用户对象</el-button>
-                </div>
-              </div>
-            </div>
-            <el-empty v-if="!tokenProfiles.length" description="还没有 Token 用户对象" />
-          </div>
-        </el-tab-pane>
-      </el-tabs>
-      <template #footer>
-        <div class="drawer-footer">
-          <el-button @click="configDrawerVisible = false">关闭</el-button>
-        </div>
-      </template>
-    </el-drawer>
-
     <el-drawer v-model="jsonDrawerVisible" title="Swagger JSON" size="680px">
       <div class="json-route-list">
         <div class="json-route-card json-route-meta-card">
@@ -887,6 +674,7 @@
 </template>
 
 <script setup lang="ts">
+import { authRolesChanged, authRoleStorageKey, readProjectAuthRoles, type AuthRole } from '../utils/authRoles';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -920,7 +708,7 @@ import BodyJsonEditor from '../components/BodyJsonEditor.vue';
 import { readJsonStorage, writeJsonStorage } from '../utils/browserCache';
 import { formatDateTime } from '../utils/dateTime';
 import { createUuid } from '../utils/uuid';
-import { openOperationWindow } from '../utils/projectWindows';
+import { openFlowsWindow, openOperationWindow } from '../utils/projectWindows';
 import SettingsWorkspace from '../components/SettingsWorkspace.vue';
 import ProjectsView from './ProjectsView.vue';
 import FlowsView from './FlowsView.vue';
@@ -944,42 +732,7 @@ const detailModeStorageKey = `swagger-translation:detail-mode:${route.params.id 
 const workbenchCacheVersion = 1;
 const isDetachedOperation = computed(() => typeof route.query.detachedOperation === 'string' && Boolean(route.query.detachedOperation));
 
-interface TokenProfile {
-  id: string;
-  name: string;
-  header: string;
-  token: string;
-  mode: 'BOUND' | 'AUTHENTICATOR';
-  account?: string;
-  refreshedAt?: string;
-  status?: 'refreshing';
-}
-
-interface SourceDraft {
-  localId: string;
-  id?: number;
-  name: string;
-  url: string;
-  authHeader: string;
-  sourceType: 'STABLE' | 'DEV';
-  cachePolicy: 'STRICT' | 'FALLBACK' | 'OPTIONAL';
-  authenticatorType: 'NONE' | 'SSO_TWO_STEP';
-  ssoSessionUrl: string;
-  ssoTokenUrl: string;
-  ssoAppId: string;
-  ssoSessionAccountField: string;
-  ssoSessionAppIdField: string;
-  ssoSessionCodeJsonPath: string;
-  ssoTokenSessionCodeField: string;
-  ssoTokenAppIdField: string;
-  ssoTokenJsonPath: string;
-  authenticatorAccount: string;
-  authenticatorAdvancedOpen: boolean;
-  enabled: boolean;
-  weight: number;
-  status?: 'checking' | 'saving' | 'testing-authenticator' | 'ok' | 'warning' | 'error';
-  message?: string;
-}
+type TokenProfile = AuthRole;
 
 interface ApiParameter {
   name: string;
@@ -1145,24 +898,19 @@ const requestStates = ref<Record<string, RequestState>>({});
 const bodySyntaxError = ref('');
 const tokenProfiles = ref<TokenProfile[]>([]);
 const activeTokenId = ref('');
-const tokenEditingSourceId = ref('');
-const tokenImportSourceId = ref('');
-const configDrawerVisible = ref(false);
 const settingsVisible = ref(false);
 const settingsTabOpen = ref(false);
 const projectManagementVisible = ref(false);
 const projectManagementTabOpen = ref(false);
 const flowsVisible = ref(false);
 const flowsTabOpen = ref(false);
-const settingsSection = ref<'base' | 'app' | 'environment' | 'headers' | 'auth' | 'swagger'>('base');
+const settingsSection = ref<'base' | 'app' | 'environment' | 'headers' | 'auth' | 'plugins' | 'swagger'>('base');
 const jsonDrawerVisible = ref(false);
-const activeConfigTab = ref('sources');
-const configSourcesLoading = ref(false);
-const sourceDrafts = ref<SourceDraft[]>([]);
 const requestFilters = ref<RequestFilter[]>([]);
-const requestFilterDraft = ref<RequestFilter[]>([]);
 const debugShellRef = ref<HTMLElement | null>(null);
-const visibleTokenIds = ref<Record<string, boolean>>({});
+const debugGridRef = ref<HTMLElement | null>(null);
+const debugSplitPercent = ref(readDebugSplitPercent());
+const debugResizing = ref(false);
 const httpMethods = ['get', 'post', 'put', 'delete', 'patch', 'head', 'options', 'trace'];
 const pendingWorkbenchCache = ref<WorkbenchCache | null>(null);
 const sourceHeartbeatLoading = ref(false);
@@ -1172,13 +920,12 @@ const scrollbarHideTimers = new Map<HTMLElement, number>();
 let openTabsResizeObserver: ResizeObserver | null = null;
 let openTabsScrollHideTimer: number | null = null;
 let openTabsDragState: { trackRect: DOMRect; thumbOffsetPx: number } | null = null;
+let debugResizeState: { rect: DOMRect } | null = null;
 
 const enabledSources = computed(() => sources.value.filter((source) => source.enabled));
 const sourceById = computed(() => new Map(enabledSources.value.map((source) => [String(source.id), source])));
-const tokenEditingSourceAuthenticatorEnabled = computed(() =>
-  sourceById.value.get(tokenEditingSourceId.value)?.authenticatorType === 'SSO_TWO_STEP'
-);
 const activeToken = computed(() => tokenProfiles.value.find((item) => item.id === activeTokenId.value) ?? tokenProfiles.value[0]);
+const debugGridStyle = computed(() => ({ '--debug-split': `${debugSplitPercent.value}%` }));
 const activeTab = computed(() => openTabs.value.find((tab) => tab.key === activeOperationKey.value) ?? null);
 const filteredOpenTabs = computed(() => {
   const keyword = normalizeSearch(openTabsSearchKeyword.value);
@@ -1529,9 +1276,9 @@ async function loadAll() {
   pendingWorkbenchCache.value = readWorkbenchCache(projectId.value);
   applyWorkbenchCacheBasics(pendingWorkbenchCache.value);
   workspaceDefaultSourceId.value = normalizeStoredSourceId(workspaceDefaultSourceId.value);
-  tokenEditingSourceId.value = activeSoftSourceId.value;
+
   requestFilters.value = readRequestFilters();
-  requestFilterDraft.value = requestFilters.value.map((rule) => ({ ...rule }));
+
   loadTokenProfiles(activeSoftSourceId.value);
 }
 
@@ -1657,7 +1404,7 @@ async function changeAccessSource(nextSourceId: string) {
   }
   if (!activeOperation.value) {
     workspaceDefaultSourceId.value = nextSourceId;
-    tokenEditingSourceId.value = nextSourceId;
+
     loadTokenProfiles(nextSourceId);
     return;
   }
@@ -1743,7 +1490,7 @@ function openOperation(operation: ApiOperation) {
     });
     activeOperationKey.value = initialOperation.key;
   }
-  tokenEditingSourceId.value = activeSoftSourceId.value;
+
   loadTokenProfiles(activeSoftSourceId.value);
   ensureRequestForm(resolveDisplayedOperation(initialOperation) ?? initialOperation);
 }
@@ -2153,6 +1900,12 @@ function requestForm(operation: ApiOperation) {
   return requestForms.value[operation.key];
 }
 
+function requestGridStyle(count: number) {
+  return {
+    '--request-grid-columns': count <= 1 ? '1' : '2'
+  };
+}
+
 function emptyRequestForm(): RequestForm {
   return { path: {}, query: {}, headers: {}, body: '' };
 }
@@ -2254,6 +2007,25 @@ async function sendRequest(operation: ApiOperation) {
   bodySyntaxError.value = '';
   const form = requestForm(operation);
   const includeBody = supportsRequestBody(operation.method);
+  const missingParameters = [
+    ...operation.pathParameters.filter(parameter => parameter.required && !String(form.path[parameter.name] || '').trim()).map(parameter => `路径参数 ${parameter.name}`),
+    ...operation.queryParameters.filter(parameter => parameter.required && !String(form.query[parameter.name] || '').trim()).map(parameter => `Query 参数 ${parameter.name}`),
+    ...operation.headerParameters.filter(parameter => parameter.required && !String(form.headers[parameter.name] || '').trim()).map(parameter => `Header 参数 ${parameter.name}`)
+  ];
+  if (missingParameters.length) {
+    const detail = `缺少必填参数：${missingParameters.join('、')}`;
+    requestStates.value = { ...requestStates.value, [operation.key]: { loading: false, error: detail } };
+    ElMessage.warning(detail);
+    return;
+  }
+  const authHeader = resolveActiveTokenHeaderName();
+  const authHeaderKey = findHeaderKey(form.headers, authHeader);
+  if (activeToken.value?.mode === 'AUTHENTICATOR' && !String(authHeaderKey ? form.headers[authHeaderKey] : '').trim()) {
+    const detail = `当前角色“${activeToken.value.name}”尚未取得 Token，请先刷新角色后再发送（Header：${authHeader}）`;
+    requestStates.value = { ...requestStates.value, [operation.key]: { loading: false, error: detail } };
+    ElMessage.warning(detail);
+    return;
+  }
   if (includeBody && form.body.trim()) {
     try {
       JSON.parse(form.body);
@@ -2278,7 +2050,17 @@ async function sendRequest(operation: ApiOperation) {
       [operation.key]: { loading: false, status: response.status, response: formatResponseText(response.body ?? '') }
     };
   } catch (error) {
-    requestStates.value = { ...requestStates.value, [operation.key]: { loading: false, error: errorMessage(error) } };
+    const reason = errorMessage(error);
+    const queryKeys = Object.keys(form.query).filter(key => String(form.query[key] || '').trim());
+    const headerKeys = Object.keys(normalizeOutgoingHeaders(form.headers));
+    const detail = [
+      reason,
+      `请求参数：${operation.method} ${operation.path}`,
+      queryKeys.length ? `Query：${queryKeys.join('、')}` : '',
+      headerKeys.length ? `Headers：${headerKeys.join('、')}` : '',
+      activeToken.value ? `角色：${activeToken.value.name}` : '角色：未选择'
+    ].filter(Boolean).join('\n');
+    requestStates.value = { ...requestStates.value, [operation.key]: { loading: false, error: detail } };
   }
 }
 
@@ -2343,54 +2125,6 @@ function fallbackCopyText(text: string) {
   }
 }
 
-function openConfigDrawer() {
-  activeConfigTab.value = 'sources';
-  sourceDrafts.value = sortSourcesByWeight(sources.value).map(toSourceDraft);
-  requestFilterDraft.value = requestFilters.value.map((rule) => ({ ...rule }));
-  configDrawerVisible.value = true;
-}
-
-async function loadConfigSources() {
-  configSourcesLoading.value = true;
-  try {
-    sources.value = sortSourcesByWeight(await api.listSources(projectId.value));
-    sourceDrafts.value = sources.value.map(toSourceDraft);
-  } finally {
-    configSourcesLoading.value = false;
-  }
-}
-
-function addDraftSource() {
-  sourceDrafts.value.push({
-    localId: createUuid(),
-    name: '',
-    url: '',
-    authHeader: '',
-    sourceType: 'STABLE',
-    cachePolicy: 'STRICT',
-    authenticatorType: 'NONE',
-    ssoSessionUrl: '',
-    ssoTokenUrl: '',
-    ssoAppId: '',
-    ssoSessionAccountField: '',
-    ssoSessionAppIdField: '',
-    ssoSessionCodeJsonPath: '',
-    ssoTokenSessionCodeField: '',
-    ssoTokenAppIdField: '',
-    ssoTokenJsonPath: '',
-    authenticatorAccount: '',
-    authenticatorAdvancedOpen: false,
-    weight: 0,
-    enabled: true
-  });
-}
-
-function syncSourceCachePolicy(source: SourceDraft) {
-  if (source.sourceType === 'DEV' && source.cachePolicy === 'STRICT') {
-    source.cachePolicy = 'FALLBACK';
-  }
-}
-
 function handleWindowAction(event: Event) {
   const command = (event as CustomEvent<string>).detail;
   if (command === 'project-management') openProjectManagementTab();
@@ -2419,7 +2153,15 @@ function openProjectManagementTab() {
   closeTabContextMenu();
 }
 
-function openFlowsTab() {
+async function openFlowsTab() {
+  const opened = await openFlowsWindow(projectId.value, `业务编排 · ${project.value?.name || '项目'}`);
+  if (opened) {
+    flowsVisible.value = false;
+    flowsTabOpen.value = false;
+    closeTabContextMenu();
+    return;
+  }
+  // Keep the in-page view as a browser fallback when native windows are unavailable.
   projectManagementVisible.value = false;
   settingsVisible.value = false;
   flowsTabOpen.value = true;
@@ -2471,7 +2213,7 @@ async function handleSourcesChange() {
   try {
     sources.value = sortSourcesByWeight(await api.listSources(projectId.value));
     workspaceDefaultSourceId.value = normalizeStoredSourceId(workspaceDefaultSourceId.value);
-    tokenEditingSourceId.value = activeSoftSourceId.value;
+
     loadTokenProfiles(activeSoftSourceId.value);
     await loadDocument(true);
   } catch (error) {
@@ -2490,375 +2232,36 @@ function handleRequestFiltersChange(event: Event) {
     return;
   }
   requestFilters.value = normalizeRequestFilters(detail);
-  requestFilterDraft.value = requestFilters.value.map((rule) => ({ ...rule }));
+
   applyRequestFiltersToForms();
   void loadDocument(false);
 }
 
-function sourceAuthenticatorPayload(source: SourceDraft) {
-  return {
-    authenticatorType: source.authenticatorType,
-    ssoSessionUrl: source.ssoSessionUrl.trim(),
-    ssoTokenUrl: source.ssoTokenUrl.trim(),
-    ssoAppId: source.ssoAppId.trim(),
-    ssoSessionAccountField: source.ssoSessionAccountField.trim(),
-    ssoSessionAppIdField: source.ssoSessionAppIdField.trim(),
-    ssoSessionCodeJsonPath: source.ssoSessionCodeJsonPath.trim(),
-    ssoTokenSessionCodeField: source.ssoTokenSessionCodeField.trim(),
-    ssoTokenAppIdField: source.ssoTokenAppIdField.trim(),
-    ssoTokenJsonPath: source.ssoTokenJsonPath.trim()
-  };
-}
-
-function sourcePayload(source: SourceDraft) {
-  return {
-    name: source.name.trim(),
-    url: source.url.trim(),
-    authHeader: source.authHeader.trim(),
-    enabled: source.enabled,
-    weight: source.weight,
-    sourceType: source.sourceType,
-    cachePolicy: source.cachePolicy,
-    ...sourceAuthenticatorPayload(source)
-  };
-}
-
-function validateSourceAuthenticator(source: SourceDraft) {
-  if (source.authenticatorType !== 'SSO_TWO_STEP') {
-    return true;
-  }
-  if (!source.ssoSessionUrl.trim() || !source.ssoTokenUrl.trim() || !source.ssoAppId.trim()) {
-    ElMessage.warning('请完整填写 Session URL、Token URL 和 App ID');
-    return false;
-  }
-  for (const [label, value] of [['Session URL', source.ssoSessionUrl], ['Token URL', source.ssoTokenUrl]] as const) {
-    try {
-      const url = new URL(value);
-      if (!['http:', 'https:'].includes(url.protocol)) {
-        throw new Error('unsupported protocol');
-      }
-    } catch {
-      ElMessage.warning(`${label} 不是有效的 HTTP(S) 地址`);
-      return false;
-    }
-  }
-  return true;
-}
-
-async function testSourceAuthenticator(source: SourceDraft) {
-  if (!source.id) {
-    ElMessage.warning('请先保存 Swagger 来源，再测试认证器');
-    return;
-  }
-  if (!validateSourceAuthenticator(source)) {
-    return;
-  }
-  const account = source.authenticatorAccount.trim();
-  if (!account) {
-    ElMessage.warning('请填写测试账号');
-    return;
-  }
-  source.status = 'testing-authenticator';
-  source.message = '保存并测试认证器';
-  try {
-    const document = await api.inspectSource(projectId.value, {
-      name: source.name.trim(),
-      url: source.url.trim(),
-      authHeader: source.authHeader.trim(),
-      weight: source.weight,
-      sourceType: source.sourceType,
-      cachePolicy: source.cachePolicy,
-      ...sourceAuthenticatorPayload(source)
-    });
-    const overlap = evaluateSourceOverlap(document, source.id);
-    if (!overlap.accepted) {
-      source.status = 'error';
-      source.message = `重合度 ${overlap.ratioText}，疑似不同源`;
-      return;
-    }
-    await api.updateSource(projectId.value, source.id, sourcePayload(source));
-    await api.resolveAuthenticatorToken(projectId.value, {
-      account,
-      tokenHeader: source.authHeader.trim(),
-      sourceId: source.id
-    });
-    source.status = 'ok';
-    source.message = '认证器连接成功';
-    sources.value = sortSourcesByWeight(await api.listSources(projectId.value));
-    ElMessage.success('认证器连接成功');
-  } catch (error) {
-    source.status = 'error';
-    source.message = errorMessage(error);
-  }
-}
-
-async function deleteSourceCard(source: SourceDraft) {
-  if (!source.id) {
-    sourceDrafts.value = sourceDrafts.value.filter((item) => item.localId !== source.localId);
-    return;
-  }
-  source.status = 'saving';
-  source.message = '删除中';
-  try {
-    await api.deleteSource(projectId.value, source.id);
-    sourceDrafts.value = sourceDrafts.value.filter((item) => item.localId !== source.localId);
-    await reloadWorkbenchAfterSourceChange(true);
-    ElMessage.success('来源已删除');
-  } catch (error) {
-    source.status = 'error';
-    source.message = errorMessage(error);
-  }
-}
-
-async function checkDraftSource(source: SourceDraft) {
-  if (!source.url.trim()) {
-    ElMessage.warning('请填写 API 文档 URL');
-    return;
-  }
-  source.status = 'checking';
-  try {
-    const document = await api.inspectSource(projectId.value, {
-      name: source.name.trim() || '临时环境',
-      url: source.url.trim(),
-      authHeader: source.authHeader.trim(),
-      weight: source.weight,
-      sourceType: source.sourceType,
-      cachePolicy: source.cachePolicy,
-      ...sourceAuthenticatorPayload(source)
-    });
-    source.status = 'ok';
-    source.message = `${countOperations(document)} 个接口`;
-  } catch (error) {
-    source.status = 'error';
-    source.message = errorMessage(error);
-  }
-}
-
-async function saveSourceCard(source: SourceDraft) {
-  if (!source.name.trim()) {
-    ElMessage.warning('请填写环境名称');
-    return;
-  }
-  if (!source.url.trim()) {
-    ElMessage.warning('请填写 API 文档 URL');
-    return;
-  }
-  if (!validateSourceAuthenticator(source)) {
-    return;
-  }
-  const previousStatus = source.status;
-  const previousMessage = source.message;
-  source.status = 'saving';
-  source.message = '保存中';
-  try {
-    const document = await api.inspectSource(projectId.value, {
-      name: source.name.trim(),
-      url: source.url.trim(),
-      authHeader: source.authHeader.trim(),
-      weight: source.weight,
-      sourceType: source.sourceType,
-      cachePolicy: source.cachePolicy,
-      ...sourceAuthenticatorPayload(source)
-    });
-    const overlap = evaluateSourceOverlap(document, source.id);
-    if (!overlap.accepted) {
-      source.status = 'error';
-      source.message = `重合度 ${overlap.ratioText}，疑似不同源`;
-      ElMessage.warning(`当前环境与项目重合度仅 ${overlap.ratioText}，不支持接入当前项目`);
-      return;
-    }
-    const payload = sourcePayload(source);
-    source.id
-      ? await api.updateSource(projectId.value, source.id, payload)
-      : await api.createSource(projectId.value, payload);
-    await reloadWorkbenchAfterSourceChange(true);
-    ElMessage.success('来源已保存');
-  } catch (error) {
-    source.status = 'error';
-    source.message = errorMessage(error);
-  } finally {
-    if (source.status === 'saving') {
-      source.status = previousStatus;
-      source.message = previousMessage;
-    }
-  }
-}
-
-async function saveRequestFilters() {
-  requestFilters.value = normalizeRequestFilters(requestFilterDraft.value);
-  if (!project.value) {
-    return;
-  }
-  project.value = await api.updateProject(projectId.value, {
-    name: project.value.name,
-    description: project.value.description,
-    basePath: project.value.basePath,
-    headerFilters: serializeRequestFilters(requestFilters.value)
-  });
-  localStorage.removeItem(headerFilterStorageKey(projectId.value));
-  await loadDocument(true);
-  requestFilterDraft.value = requestFilters.value.map((rule) => ({ ...rule }));
-  ElMessage.success('请求过滤已保存');
-}
-
-async function reloadWorkbenchAfterSourceChange(refreshDocument = false) {
-  sources.value = sortSourcesByWeight(await api.listSources(projectId.value));
-  sourceDrafts.value = sources.value.map(toSourceDraft);
-  if (!enabledSources.value.some((source) => String(source.id) === baseAccessSourceId.value)) {
-    workspaceDefaultSourceId.value = String(enabledSources.value[0]?.id ?? '');
-  }
-  tokenEditingSourceId.value = activeSoftSourceId.value;
-  loadTokenProfiles(activeSoftSourceId.value);
-  if (refreshDocument) {
-    await loadDocument(true);
-  }
-}
-
-function openTokenDrawer() {
-  tokenEditingSourceId.value = activeSoftSourceId.value || String(enabledSources.value[0]?.id ?? '');
-  loadTokenProfilesForEditing();
-  activeConfigTab.value = 'tokens';
-  configDrawerVisible.value = true;
-}
-
-function loadTokenProfilesForEditing() {
-  loadTokenProfiles(tokenEditingSourceId.value);
-}
-
-function loadTokenProfiles(sourceId: string) {
+function loadTokenProfiles(_sourceId?: string) {
   const currentActiveTokenId = activeTokenId.value;
-  tokenProfiles.value = readTokenProfiles(projectId.value, sourceId);
-  activeTokenId.value = tokenProfiles.value.find((item) => item.id === currentActiveTokenId)?.id ?? tokenProfiles.value[0]?.id ?? '';
+  const previousRoles = tokenProfiles.value;
+  try { tokenProfiles.value = readProjectAuthRoles(projectId.value, sources.value); }
+  catch { ElMessage.error('角色配置读取失败，原数据未修改'); return; }
+  activeTokenId.value = tokenProfiles.value.find(item => item.id === currentActiveTokenId)?.id ?? tokenProfiles.value[0]?.id ?? '';
+  // Remove only headers previously filled from roles; preserve manually edited headers.
+  for (const form of Object.values(requestForms.value)) {
+    for (const role of previousRoles) {
+      const key = findHeaderKey(form.headers, role.header);
+      if (key && form.headers[key] === role.token) delete form.headers[key];
+    }
+  }
   syncActiveTokenHeaders();
 }
 
-function addTokenProfile(mode: TokenProfile['mode'] = 'BOUND') {
-  const sourceId = tokenEditingSourceId.value || activeSoftSourceId.value;
-  tokenProfiles.value.push({
-    id: createUuid(),
-    name: tokenProfiles.value.length ? `用户 ${tokenProfiles.value.length + 1}` : '默认用户',
-    header: defaultTokenHeader(sourceId),
-    token: '',
-    mode,
-    account: ''
-  });
+function handleAuthRolesChange(event: Event) {
+  if ((event as CustomEvent<number>).detail === projectId.value) loadTokenProfiles();
 }
-
-function removeTokenProfile(profile: TokenProfile) {
-  tokenProfiles.value = tokenProfiles.value.filter((item) => item.id !== profile.id);
-  if (activeTokenId.value === profile.id) {
-    activeTokenId.value = tokenProfiles.value[0]?.id ?? '';
-  }
-  persistTokenProfiles();
-  if ((tokenEditingSourceId.value || activeSoftSourceId.value) === activeSoftSourceId.value) {
-    syncActiveTokenHeaders();
-  }
-  ElMessage.success('用户对象已删除');
-}
-
-function saveTokenProfile(profile: TokenProfile) {
-  const targetSourceId = tokenEditingSourceId.value || activeSoftSourceId.value;
-  persistTokenProfiles(targetSourceId);
-  if (!activeTokenId.value) {
-    activeTokenId.value = profile.id;
-  }
-  if (targetSourceId === activeSoftSourceId.value) {
-    syncActiveTokenHeaders();
-  }
-  ElMessage.success(`已保存用户对象：${profile.name || '未命名用户'}`);
-}
-
-function persistTokenProfiles(sourceId = tokenEditingSourceId.value || activeSoftSourceId.value) {
-  localStorage.setItem(tokenStorageKey(projectId.value, sourceId), JSON.stringify(tokenProfiles.value));
+function handleAuthRoleStorage(event: StorageEvent) {
+  if (event.key === authRoleStorageKey(projectId.value)) loadTokenProfiles();
 }
 
 function requestInputName(scope: 'path' | 'header' | 'query', parameterName: string) {
   return `debug-${scope}-${parameterName.replace(/[^a-zA-Z0-9_-]+/g, '-').toLowerCase()}`;
-}
-
-function isTokenVisible(tokenId: string) {
-  return visibleTokenIds.value[tokenId] === true;
-}
-
-function toggleTokenVisibility(tokenId: string) {
-  visibleTokenIds.value = {
-    ...visibleTokenIds.value,
-    [tokenId]: !isTokenVisible(tokenId)
-  };
-}
-
-function tokenInputStyle(tokenId: string) {
-  return {
-    WebkitTextSecurity: isTokenVisible(tokenId) ? 'none' : 'disc',
-    fontFamily: 'ui-monospace, SFMono-Regular, SFMono-Regular, Consolas, Liberation Mono, Menlo, monospace'
-  };
-}
-
-function cloneTokenProfiles(sourceId: string) {
-  return readTokenProfiles(projectId.value, sourceId).map((profile) => ({
-    id: createUuid(),
-    name: profile.name,
-    header: profile.header,
-    token: profile.token,
-    mode: profile.mode,
-    account: profile.account,
-    refreshedAt: profile.refreshedAt
-  }));
-}
-
-function importTokensFromSource() {
-  if (!tokenImportSourceId.value) {
-    ElMessage.warning('请选择导入来源');
-    return;
-  }
-  tokenProfiles.value = cloneTokenProfiles(tokenImportSourceId.value);
-  activeTokenId.value = tokenProfiles.value[0]?.id ?? '';
-  persistTokenProfiles();
-  if ((tokenEditingSourceId.value || activeSoftSourceId.value) === activeSoftSourceId.value) {
-    syncActiveTokenHeaders();
-  }
-  ElMessage.success('已导入 Token 用户对象');
-}
-
-async function refreshAuthenticatorToken(profile: TokenProfile) {
-  const account = profile.account?.trim();
-  if (!account) {
-    ElMessage.warning('请填写授权账号');
-    return;
-  }
-  const sourceId = Number(tokenEditingSourceId.value || activeSoftSourceId.value);
-  profile.status = 'refreshing';
-  try {
-    const resolved = await api.resolveAuthenticatorToken(projectId.value, {
-      account,
-      tokenHeader: profile.header || defaultTokenHeader(String(sourceId)),
-      sourceId: Number.isFinite(sourceId) ? sourceId : undefined
-    });
-    profile.token = resolved.token;
-    profile.header = resolved.tokenHeader || profile.header;
-    profile.name = profile.name || resolved.name || account;
-    profile.refreshedAt = resolved.refreshedAt;
-    persistTokenProfiles();
-    if ((tokenEditingSourceId.value || activeSoftSourceId.value) === activeSoftSourceId.value) {
-      syncActiveTokenHeaders();
-    }
-    ElMessage.success('认证器 Token 已刷新');
-  } catch (error) {
-    ElMessage.error(errorMessage(error));
-  } finally {
-    profile.status = undefined;
-  }
-}
-
-function tokenModeLabel(mode: TokenProfile['mode']) {
-  return mode === 'AUTHENTICATOR' ? '认证器模式' : '绑定模式';
-}
-
-function tokenProfileMeta(profile: TokenProfile) {
-  if (profile.mode === 'AUTHENTICATOR') {
-    return profile.refreshedAt ? `认证器获取 · ${profile.refreshedAt}` : '通过授权账号从认证器获取 Token。';
-  }
-  return '手动绑定 Token，按环境保存在当前浏览器。';
 }
 
 function openJsonDrawer() {
@@ -2893,64 +2296,6 @@ function swagger3JsonUrl(sourceId: number) {
   return absoluteApiUrl(swagger3JsonRoute(sourceId));
 }
 
-function toSourceDraft(source: SwaggerSource): SourceDraft {
-  return {
-    localId: `saved-${source.id}`,
-    id: source.id,
-    name: source.name,
-    url: source.url,
-    authHeader: source.authHeader ?? '',
-    sourceType: source.sourceType === 'DEV' ? 'DEV' : 'STABLE',
-    cachePolicy: normalizeCachePolicy(source.cachePolicy, source.sourceType),
-    authenticatorType: source.authenticatorType === 'SSO_TWO_STEP' ? 'SSO_TWO_STEP' : 'NONE',
-    ssoSessionUrl: source.ssoSessionUrl ?? '',
-    ssoTokenUrl: source.ssoTokenUrl ?? '',
-    ssoAppId: source.ssoAppId ?? '',
-    ssoSessionAccountField: source.ssoSessionAccountField ?? '',
-    ssoSessionAppIdField: source.ssoSessionAppIdField ?? '',
-    ssoSessionCodeJsonPath: source.ssoSessionCodeJsonPath ?? '',
-    ssoTokenSessionCodeField: source.ssoTokenSessionCodeField ?? '',
-    ssoTokenAppIdField: source.ssoTokenAppIdField ?? '',
-    ssoTokenJsonPath: source.ssoTokenJsonPath ?? '',
-    authenticatorAccount: '',
-    authenticatorAdvancedOpen: false,
-    weight: source.weight ?? 0,
-    enabled: source.enabled,
-    status: sourceStatus(source),
-    message: sourceStatusMessage(source)
-  };
-}
-
-function normalizeCachePolicy(policy?: string, sourceType?: string): 'STRICT' | 'FALLBACK' | 'OPTIONAL' {
-  if (policy === 'FALLBACK' || policy === 'OPTIONAL' || policy === 'STRICT') {
-    return policy;
-  }
-  return sourceType === 'DEV' ? 'FALLBACK' : 'STRICT';
-}
-
-function sourceStatus(source: SwaggerSource): SourceDraft['status'] {
-  if (source.lastFetchStatus === 'FAILED' && source.cachedAt) {
-    return 'warning';
-  }
-  if (source.lastFetchStatus === 'FAILED') {
-    return 'error';
-  }
-  return source.lastFetchedAt || source.cachedAt ? 'ok' : undefined;
-}
-
-function sourceStatusMessage(source: SwaggerSource) {
-  if (source.lastFetchStatus === 'FAILED' && source.cachedAt) {
-    return `使用缓存 ${formatDateTime(source.cachedAt)}`;
-  }
-  if (source.lastFetchStatus === 'FAILED') {
-    return source.lastFetchError || '最近拉取失败';
-  }
-  if (source.cachedAt) {
-    return `已缓存 ${formatDateTime(source.cachedAt)}`;
-  }
-  return source.lastFetchedAt ? `已检测 ${formatDateTime(source.lastFetchedAt)}` : undefined;
-}
-
 function heartbeatStatusClass(source?: SwaggerSource) {
   if (source?.lastHeartbeatStatus === 'SUCCESS') {
     return 'is-online';
@@ -2972,53 +2317,6 @@ function heartbeatStatusTitle(source?: SwaggerSource) {
     return source.lastHeartbeatAt ? `离线 · ${formatDateTime(source.lastHeartbeatAt)}` : '离线';
   }
   return '未检测';
-}
-
-function readTokenProfiles(projectIdValue: number, sourceId: string): TokenProfile[] {
-  const raw = localStorage.getItem(tokenStorageKey(projectIdValue, sourceId));
-  if (!raw) {
-    return [defaultTokenProfile(sourceId)];
-  }
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) {
-      return [];
-    }
-    const profiles = parsed
-      .filter((profile) => profile && typeof profile === 'object')
-      .map((profile, index) => normalizeStoredTokenProfile(profile as Partial<TokenProfile>, sourceId, index));
-    return profiles.length ? profiles : [];
-  } catch {
-    return [];
-  }
-}
-
-function defaultTokenProfile(sourceId: string): TokenProfile {
-  return {
-    id: createUuid(),
-    name: '默认用户',
-    header: defaultTokenHeader(sourceId),
-    token: '',
-    mode: 'BOUND'
-  };
-}
-
-function normalizeStoredTokenProfile(profile: Partial<TokenProfile>, sourceId: string, index: number): TokenProfile {
-  const mode = profile.mode === 'AUTHENTICATOR' ? 'AUTHENTICATOR' : 'BOUND';
-  return {
-    id: typeof profile.id === 'string' && profile.id ? profile.id : `token-${index}`,
-    name: typeof profile.name === 'string' ? profile.name : `用户 ${index + 1}`,
-    header: typeof profile.header === 'string' ? profile.header : defaultTokenHeader(sourceId),
-    token: typeof profile.token === 'string' ? profile.token : '',
-    mode,
-    account: typeof profile.account === 'string' ? profile.account : '',
-    refreshedAt: typeof profile.refreshedAt === 'string' ? profile.refreshedAt : undefined
-  };
-}
-
-function defaultTokenHeader(sourceId: string) {
-  const source = sources.value.find((item) => String(item.id) === sourceId) ?? activeAccessSource.value;
-  return source?.authHeader?.trim() || 'Authorization';
 }
 
 function buildInitialHeaders(operation: ApiOperation) {
@@ -3059,7 +2357,7 @@ function normalizeHeaderName(name: string) {
 }
 
 function resolveActiveTokenHeaderName(header = activeToken.value?.header) {
-  return header?.trim() || defaultTokenHeader(activeSoftSourceId.value);
+  return header?.trim() || 'Authorization';
 }
 
 function normalizePathForAggregate(path: string) {
@@ -3131,7 +2429,7 @@ function applySoftSourceSwitch(target: ApiOperation, nextSourceId: string) {
   const tab = activeTab.value;
   const operation = activeOperation.value;
   if (!tab || !operation) {
-    tokenEditingSourceId.value = nextSourceId;
+
     loadTokenProfiles(nextSourceId);
     return;
   }
@@ -3144,7 +2442,7 @@ function applySoftSourceSwitch(target: ApiOperation, nextSourceId: string) {
   tab.method = target.method;
   tab.title = operationTitle(target);
   activeOperationKey.value = target.key;
-  tokenEditingSourceId.value = nextSourceId;
+
   loadTokenProfiles(nextSourceId);
 }
 
@@ -3203,11 +2501,12 @@ function findHeaderKey(headers: Record<string, string>, headerName: string) {
 
 function applyCurrentTokenToHeaders(headers: Record<string, string>) {
   const nextHeaders = { ...headers };
+  if (!activeToken.value) return nextHeaders;
   const tokenHeader = resolveActiveTokenHeaderName();
   const preferredKey = findHeaderKey(nextHeaders, tokenHeader) ?? tokenHeader;
   const trackedHeaders = new Set(
     tokenProfiles.value
-      .map((profile) => normalizeHeaderName(profile.header || defaultTokenHeader(activeSoftSourceId.value)))
+      .map((profile) => normalizeHeaderName(profile.header || 'Authorization'))
       .filter(Boolean)
   );
   for (const key of Object.keys(nextHeaders)) {
@@ -3287,10 +2586,6 @@ function applyRequestFiltersToForms() {
     }
   }
   requestForms.value = nextForms;
-}
-
-function tokenStorageKey(projectIdValue: number, sourceId: string) {
-  return `swagger-translation:tokens:${projectIdValue}:${sourceId || 'default'}`;
 }
 
 function readRequestFilters(): RequestFilter[] {
@@ -3738,7 +3033,22 @@ function textValue(value: unknown): string {
 }
 
 function errorMessage(error: unknown): string {
+  if (typeof error === 'string') {
+    const text = error.trim();
+    if (!text) return '请求失败（未返回具体原因）';
+    try {
+      const parsed = JSON.parse(text) as unknown;
+      const parsedRecord = asRecord(parsed);
+      const parsedError = parsedRecord?.error ?? parsedRecord?.message;
+      if (typeof parsedError === 'string' && parsedError.trim()) return parsedError;
+    } catch { /* Tauri invoke errors are usually plain strings. */ }
+    return text;
+  }
   const responseMessage = asRecord(asRecord(error)?.response)?.data;
+  const apiError = asRecord(responseMessage)?.error;
+  if (typeof apiError === 'string' && apiError.trim()) {
+    return apiError;
+  }
   const apiMessage = asRecord(responseMessage)?.message;
   if (typeof apiMessage === 'string' && apiMessage.trim()) {
     return apiMessage;
@@ -3757,6 +3067,8 @@ onMounted(async () => {
   window.addEventListener('workbench-source-change', handleWindowSourceChange);
   window.addEventListener('workbench-sources-change', handleSourcesChange);
   window.addEventListener('workbench-token-change', handleWindowTokenChange);
+  window.addEventListener(authRolesChanged, handleAuthRolesChange);
+  window.addEventListener('storage', handleAuthRoleStorage);
   window.addEventListener('workbench-request-filters-change', handleRequestFiltersChange);
   window.addEventListener('workbench-detail-mode-change', handleDetailModeChange);
   if (isDetachedOperation.value) {
@@ -3785,6 +3097,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('workbench-source-change', handleWindowSourceChange);
   window.removeEventListener('workbench-sources-change', handleSourcesChange);
   window.removeEventListener('workbench-token-change', handleWindowTokenChange);
+  window.removeEventListener(authRolesChanged, handleAuthRolesChange);
+  window.removeEventListener('storage', handleAuthRoleStorage);
   window.removeEventListener('workbench-request-filters-change', handleRequestFiltersChange);
   window.removeEventListener('workbench-detail-mode-change', handleDetailModeChange);
   if (workbenchCacheWriteTimer !== null) {
@@ -3806,6 +3120,9 @@ onBeforeUnmount(() => {
   }
   window.removeEventListener('pointermove', handleSidebarResize);
   window.removeEventListener('pointerup', stopSidebarResize);
+  window.removeEventListener('pointermove', handleDebugResize);
+  window.removeEventListener('pointerup', stopDebugResize);
+  document.body.classList.remove('is-resizing-debug');
 });
 
 function showScrollbarTemporarily(event: Event) {
@@ -3849,6 +3166,50 @@ function stopSidebarResize() {
   localStorage.setItem('swagger-translation:sidebar-width', String(sidebarWidth.value));
 }
 
+function debugSplitStorageKey() {
+  return `swagger-translation:debug-split:${projectId.value || 'workspace'}`;
+}
+
+function readDebugSplitPercent() {
+  const value = Number(localStorage.getItem(debugSplitStorageKey()));
+  return Number.isFinite(value) ? Math.min(70, Math.max(30, value)) : 58;
+}
+
+function startDebugResize(event: PointerEvent) {
+  if (event.button !== 0 || !debugGridRef.value) return;
+  event.preventDefault();
+  debugResizing.value = true;
+  debugResizeState = { rect: debugGridRef.value.getBoundingClientRect() };
+  document.body.classList.add('is-resizing-debug');
+  (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+  window.addEventListener('pointermove', handleDebugResize);
+  window.addEventListener('pointerup', stopDebugResize);
+}
+
+function handleDebugResize(event: PointerEvent) {
+  if (!debugResizing.value || !debugResizeState) return;
+  const { left, width } = debugResizeState.rect;
+  if (width <= 0) return;
+  debugSplitPercent.value = Math.min(70, Math.max(30, ((event.clientX - left) / width) * 100));
+}
+
+function handleDebugResizeKeydown(event: KeyboardEvent) {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  event.preventDefault();
+  debugSplitPercent.value = Math.min(70, Math.max(30, debugSplitPercent.value + (event.key === 'ArrowRight' ? 2 : -2)));
+  localStorage.setItem(debugSplitStorageKey(), String(debugSplitPercent.value));
+}
+
+function stopDebugResize() {
+  if (!debugResizing.value) return;
+  debugResizing.value = false;
+  debugResizeState = null;
+  document.body.classList.remove('is-resizing-debug');
+  localStorage.setItem(debugSplitStorageKey(), String(debugSplitPercent.value));
+  window.removeEventListener('pointermove', handleDebugResize);
+  window.removeEventListener('pointerup', stopDebugResize);
+}
+
 function collapseAllGroups() {
   collapsedGroups.value = new Set(operationGroups.value.map((group) => group.name));
 }
@@ -3867,6 +3228,10 @@ function toggleAllGroups() {
 
 watch(defaultDetailMode, (mode) => {
   sessionStorage.setItem(detailModeStorageKey, mode);
+});
+
+watch(projectId, () => {
+  debugSplitPercent.value = readDebugSplitPercent();
 });
 
 watch(workspaceDetailMode, (mode) => {

@@ -1182,12 +1182,13 @@ body.is-sidebar-resizing * {
 .window-context-popper {
   z-index: 4000 !important;
   min-width: 0 !important;
-  margin-top: -1px !important;
+  margin-top: 0 !important;
   overflow: hidden;
-  border: 1px solid #d7dde7 !important;
-  border-top-color: #eef1f5 !important;
+  border: 1px solid var(--primary-light) !important;
+  border-top: 0 !important;
   border-radius: 0 0 6px 6px !important;
   box-shadow: 0 5px 12px rgb(31 41 55 / 8%) !important;
+  box-sizing: border-box;
 }
 
 .window-environment-popper {
@@ -1219,6 +1220,29 @@ body.is-sidebar-resizing * {
   background: var(--primary-soft);
   color: var(--primary);
 }
+
+.window-context-popper .window-option-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #667085;
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+.window-context-popper .window-option-refresh:hover:not(:disabled) { background: #e5e0ff; color: var(--primary); }
+.window-context-popper .window-option-refresh:focus-visible { outline: 1px solid var(--primary); outline-offset: 1px; }
+.window-context-popper .window-option-refresh:disabled { opacity: 0.5; cursor: default; }
+.window-context-popper .window-option-refresh.is-refreshing svg { animation: window-refresh-spin 1s linear infinite; }
+@keyframes window-refresh-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .window-context-popper .window-option-refresh.is-refreshing svg { animation: none; } }
 
 .open-tab {
   position: relative;
@@ -1447,10 +1471,46 @@ body.is-sidebar-resizing * {
 
 .debug-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(360px, 0.78fr);
-  gap: 16px;
+  grid-template-columns: minmax(280px, var(--debug-split, 58%)) 10px minmax(320px, 1fr);
+  gap: 0;
   align-items: start;
 }
+
+.debug-resizer {
+  position: relative;
+  align-self: stretch;
+  width: 10px;
+  min-height: 180px;
+  /* Keep the divider centered in its grid track so both sides have the same gutter. */
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+}
+.debug-resizer::before,
+.debug-resizer span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 2px;
+  border-radius: 2px;
+  background: #d7dde7;
+  content: '';
+  transition: background-color 160ms ease, width 160ms ease;
+}
+.debug-resizer span { top: 50%; bottom: auto; left: 2px; width: 6px; height: 34px; transform: translateY(-50%); background: #b9abff; opacity: 0; }
+.debug-resizer:hover::before,
+.debug-resizer:focus-visible::before,
+.debug-resizer:active::before { left: 3px; width: 4px; background: var(--primary); }
+.debug-resizer:hover span,
+.debug-resizer:focus-visible span,
+.debug-resizer:active span { opacity: 1; }
+.debug-resizer:focus-visible { outline: 2px solid var(--primary-soft); outline-offset: -1px; }
+.is-resizing-debug, .is-resizing-debug * { cursor: col-resize !important; user-select: none !important; }
 
 .workspace-switcher {
   min-width: 0;
@@ -1954,7 +2014,7 @@ body.is-sidebar-resizing * {
 
 .request-input-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--request-grid-columns, 2), minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -2498,6 +2558,8 @@ body.is-sidebar-resizing * {
     grid-template-columns: 1fr;
     height: auto;
   }
+
+  .debug-resizer { display: none; }
 
   .sidebar-resizer {
     display: none;

@@ -4,23 +4,23 @@
       <div class="window-brand" data-tauri-drag-region @mousedown.left.stop="startDragging" @dblclick="toggleMaximize"></div>
 
       <nav class="window-actions" aria-label="应用操作">
-        <button v-if="isDetachedOperation" type="button" class="window-action detached-return-action" @mousedown.stop @click="closeWindow"><ChevronLeft :size="15" />返回主窗口</button>
-        <el-tooltip v-if="!isDetachedOperation" content="项目管理" placement="bottom" effect="light" :show-after="0">
+        <button v-if="isDetachedOperation || isStandaloneFlows" type="button" class="window-action detached-return-action" @mousedown.stop @click="closeWindow"><ChevronLeft :size="15" />返回主窗口</button>
+        <el-tooltip v-if="!isDetachedOperation && !isStandaloneFlows" content="项目管理" placement="bottom" effect="light" :show-after="0">
           <button type="button" class="window-icon-action window-nav-icon" aria-label="项目管理" @mousedown.stop @click="openProjectManagement"><BriefcaseBusiness :size="16" /></button>
         </el-tooltip>
-        <el-tooltip v-if="activeProjectId && !isDetachedOperation" content="业务编排" placement="bottom" effect="light" :show-after="0">
+        <el-tooltip v-if="activeProjectId && !isDetachedOperation && !isStandaloneFlows" content="业务编排" placement="bottom" effect="light" :show-after="0">
           <button type="button" class="window-icon-action window-nav-icon" aria-label="业务编排" @mousedown.stop @click="goFlows"><Workflow :size="16" /></button>
         </el-tooltip>
       </nav>
 
       <div class="window-right-actions">
-        <div v-if="activeProjectId" class="window-mode-switch" role="tablist" aria-label="接口查看模式" @mousedown.stop>
+        <div v-if="activeProjectId && !isStandaloneFlows" class="window-mode-switch" role="tablist" aria-label="接口查看模式" @mousedown.stop>
           <button type="button" :class="{ active: detailMode === 'docs' }" :aria-pressed="detailMode === 'docs'" @click="changeDetailMode('docs')">文档</button>
           <button type="button" :class="{ active: detailMode === 'debug' }" :aria-pressed="detailMode === 'debug'" @click="changeDetailMode('debug')">调试</button>
         </div>
         <div v-if="activeProjectId" class="window-workspace-controls" @mousedown.stop>
-          <div class="window-context-control window-environment-control" :title="`环境检测：${activeSourceName || '未选择环境'}`">
-            <el-select v-model="activeSourceId" aria-label="环境检测" class="window-context-select" popper-class="window-context-popper window-environment-popper" :teleported="true" placeholder="环境" @change="changeSourceValue">
+          <div class="window-context-control window-environment-control" :class="{ 'is-open': sourceDropdownOpen }" :title="`环境检测：${activeSourceName || '未选择环境'}`">
+            <el-select v-model="activeSourceId" aria-label="环境检测" class="window-context-select" popper-class="window-context-popper window-environment-popper" :teleported="true" :offset="0" :show-arrow="false" :fit-input-width="true" placeholder="环境" @visible-change="sourceDropdownOpen = $event" @change="changeSourceValue">
               <template #prefix>
                 <Server :size="14" />
                 <span class="window-status-dot" :class="activeSourceStatus" :title="activeSourceStatusTitle" aria-label="当前环境状态"></span>
@@ -30,19 +30,25 @@
                   <span class="window-status-dot" :class="sourceStatusClass(source)" aria-hidden="true"></span>
                   <span class="window-source-option-name">{{ source.name }}</span>
                   <span class="window-source-option-status">{{ sourceStatusLabel(source) }}</span>
+                  <button type="button" class="window-option-refresh" :class="{ 'is-refreshing': refreshingSources.has(source.id) }" :disabled="refreshingSources.has(source.id) || !source.enabled" :aria-label="`刷新环境 ${source.name}`" :title="source.enabled ? '刷新环境状态' : '环境已停用'" @mousedown.stop.prevent @click.stop="refreshSource(source)"><RefreshCw :size="13" :stroke-width="1.75" /></button>
                 </div>
               </el-option>
             </el-select>
           </div>
-          <div class="window-context-control window-token-control" :title="`鉴权：${activeTokenName || '未选择角色'}`">
-            <el-select v-model="activeTokenId" aria-label="角色切换" class="window-context-select" popper-class="window-context-popper window-token-popper" :teleported="true" placeholder="角色" @change="changeTokenValue">
+          <div class="window-context-control window-token-control" :class="{ 'is-open': tokenDropdownOpen }" :title="`鉴权：${activeTokenName || '未选择角色'}`">
+            <el-select v-model="activeTokenId" aria-label="角色切换" class="window-context-select" popper-class="window-context-popper window-token-popper" :teleported="true" :offset="0" :show-arrow="false" :fit-input-width="true" placeholder="角色" @visible-change="tokenDropdownOpen = $event" @change="changeTokenValue">
               <template #prefix><UserRoundCog :size="14" /></template>
-              <el-option v-for="token in tokens" :key="token.id" :label="token.name" :value="token.id" />
+              <el-option v-for="token in tokens" :key="token.id" :label="token.name" :value="token.id">
+                <div class="window-source-option">
+                  <span class="window-source-option-name">{{ token.name }}</span>
+                  <button v-if="token.mode === 'AUTHENTICATOR'" type="button" class="window-option-refresh" :class="{ 'is-refreshing': refreshingRoles.has(token.id) }" :disabled="refreshingRoles.has(token.id)" :aria-label="`刷新角色 ${token.name} 的 Token`" title="运行认证器并刷新 Token" @mousedown.stop.prevent @click.stop="refreshRole(token)"><RefreshCw :size="13" :stroke-width="1.75" /></button>
+                </div>
+              </el-option>
             </el-select>
           </div>
         </div>
-        <button v-if="!isDetachedOperation" type="button" class="window-icon-action" title="刷新当前页面" aria-label="刷新当前页面" @mousedown.stop @click="reloadPage"><RefreshCw :size="15" /></button>
-        <button v-if="!isDetachedOperation" type="button" class="window-icon-action" title="设置" aria-label="设置" @mousedown.stop @click="openSettings"><Settings :size="15" /></button>
+        <button v-if="!isDetachedOperation && !isStandaloneFlows" type="button" class="window-icon-action" title="刷新当前页面" aria-label="刷新当前页面" @mousedown.stop @click="reloadPage"><RefreshCw :size="15" /></button>
+        <button v-if="!isDetachedOperation && !isStandaloneFlows" type="button" class="window-icon-action" title="设置" aria-label="设置" @mousedown.stop @click="openSettings"><Settings :size="15" /></button>
       </div>
 
       <div class="window-controls" aria-label="窗口控制">
@@ -60,9 +66,11 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { getCurrentWindow, type Window } from '@tauri-apps/api/window';
+import { ElMessage } from 'element-plus';
 import { BriefcaseBusiness, ChevronLeft, Maximize2, Minimize2, Minus, RefreshCw, Server, Settings, UserRoundCog, Workflow, X } from 'lucide-vue-next';
 import WorkspacePickerDialog from './WorkspacePickerDialog.vue';
 import { api, type Project, type SwaggerSource } from '../api/client';
+import { authRolesChanged, authRoleStorageKey, readProjectAuthRoles, saveProjectAuthRoles, type AuthRole } from '../utils/authRoles';
 
 const router = useRouter();
 const route = useRoute();
@@ -70,9 +78,13 @@ const activeProjectId = ref<number | null>(null);
 const activeProject = ref<Project | null>(null);
 const currentProjectName = ref('项目管理');
 const sources = ref<SwaggerSource[]>([]);
-const tokens = ref<Array<{ id: string; name: string }>>([]);
+const tokens = ref<AuthRole[]>([]);
+const refreshingSources = ref(new Set<number>());
+const refreshingRoles = ref(new Set<string>());
 const activeSourceId = ref('');
 const activeTokenId = ref('');
+const sourceDropdownOpen = ref(false);
+const tokenDropdownOpen = ref(false);
 const activeSourceStatus = ref('idle');
 const activeSourceName = ref('');
 const activeSourceStatusTitle = ref('尚未检测');
@@ -81,6 +93,7 @@ const detailMode = ref<'docs' | 'debug'>('docs');
 const workspacePickerVisible = ref(false);
 const maximized = ref(false);
 const isDetachedOperation = computed(() => typeof route.query.detachedOperation === 'string' && Boolean(route.query.detachedOperation));
+const isStandaloneFlows = computed(() => route.path.endsWith('/flows'));
 let appWindow: Window | null = null;
 let unlistenResize: (() => void) | null = null;
 let sourceHeartbeatTimer: number | null = null;
@@ -103,21 +116,33 @@ async function syncProjectTitle() {
     const project = await api.getProject(id);
     if (activeProjectId.value === id) { activeProject.value = project; currentProjectName.value = project.name || 'API 工作台'; }
     const sourceList = await api.listSources(id);
+    if (activeProjectId.value !== id) return;
     sources.value = sourceList;
-    activeSourceId.value = String(sourceList.find((source) => source.enabled)?.id ?? sourceList[0]?.id ?? '');
+    activeSourceId.value = sourceList.some(source => String(source.id) === activeSourceId.value) ? activeSourceId.value : String(sourceList.find((source) => source.enabled)?.id ?? sourceList[0]?.id ?? '');
     const activeSource = sourceList.find((source) => String(source.id) === activeSourceId.value);
     activeSourceName.value = activeSource?.name || '';
     syncActiveSourceStatus();
-    try {
-      const raw = localStorage.getItem(`swagger-translation:tokens:${id}:${activeSourceId.value || 'default'}`) || localStorage.getItem(`swagger-translation:tokens:${id}`) || '[]';
-      const parsed = JSON.parse(raw) as Array<{ id: string; name: string }>;
-      tokens.value = Array.isArray(parsed) ? parsed : [];
-      activeTokenId.value = tokens.value[0]?.id || '';
-      activeTokenName.value = tokens.value[0]?.name || '';
-    } catch { tokens.value = []; }
+    syncRoles();
     void refreshSourceStatuses(id);
     scheduleSourceHeartbeat(id);
   } catch { /* The page still has its own project loading state. */ }
+}
+
+function syncRoles() {
+  const id = activeProjectId.value;
+  if (!id) { tokens.value = []; activeTokenId.value = ''; activeTokenName.value = ''; return; }
+  try {
+    tokens.value = readProjectAuthRoles(id, sources.value);
+    activeTokenId.value = tokens.value.find(role => role.id === activeTokenId.value)?.id || tokens.value[0]?.id || '';
+    activeTokenName.value = tokens.value.find(role => role.id === activeTokenId.value)?.name || '';
+    window.dispatchEvent(new CustomEvent('workbench-token-change', { detail: activeTokenId.value }));
+  } catch { /* Keep the existing selection if persisted roles cannot be read. */ }
+}
+function handleAuthRolesChange(event: Event) {
+  if ((event as CustomEvent<number>).detail === activeProjectId.value) syncRoles();
+}
+function handleAuthRoleStorage(event: StorageEvent) {
+  if (activeProjectId.value && event.key === authRoleStorageKey(activeProjectId.value)) syncRoles();
 }
 
 function statusValue(source: typeof sources.value[number]) {
@@ -161,6 +186,51 @@ async function refreshSourceStatuses(projectId: number) {
   } finally {
     sourceHeartbeatInFlight = false;
   }
+}
+
+async function refreshSource(source: SwaggerSource) {
+  const projectId = activeProjectId.value;
+  if (!projectId || !source.enabled || refreshingSources.value.has(source.id)) return;
+  refreshingSources.value.add(source.id);
+  try {
+    const latest = await api.heartbeatSources(projectId, source.id);
+    if (activeProjectId.value !== projectId) return;
+    // Merge only this row so simultaneous refreshes cannot replace each other's status.
+    const refreshed = latest.find(item => item.id === source.id);
+    if (refreshed) sources.value = sources.value.map(item => item.id === source.id ? refreshed : item);
+    syncActiveSourceStatus();
+    if (refreshed?.lastHeartbeatStatus === 'FAILED') ElMessage.error(`环境 ${source.name} 检测异常`);
+    else ElMessage.success(`环境 ${source.name} 状态已刷新`);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : String(error));
+  } finally { refreshingSources.value.delete(source.id); }
+}
+
+async function refreshRole(role: AuthRole) {
+  const projectId = activeProjectId.value;
+  if (!projectId || role.mode !== 'AUTHENTICATOR' || refreshingRoles.value.has(role.id)) return;
+  if (!role.authenticatorProfileId && !role.legacySourceId) { ElMessage.warning('请先在授权认证中选择认证器参数方案并保存角色'); return; }
+  refreshingRoles.value.add(role.id);
+  try {
+    const input = { ...role.callInput };
+    if (role.account?.trim() && input.account === undefined) input.account = role.account.trim();
+    const result = await api.resolveAuthenticatorToken(projectId, {
+      input, tokenHeader: role.header || 'Authorization',
+      profileId: role.authenticatorProfileId,
+      sourceId: role.authenticatorProfileId ? undefined : role.legacySourceId
+    });
+    // Re-read to preserve role edits made while the authenticator was running.
+    const latest = readProjectAuthRoles(projectId, activeProjectId.value === projectId ? sources.value : []);
+    const current = latest.find(item => item.id === role.id);
+    if (!current || current.mode !== role.mode || current.authenticatorProfileId !== role.authenticatorProfileId || current.legacySourceId !== role.legacySourceId || current.header !== role.header || current.account !== role.account || JSON.stringify(current.callInput) !== JSON.stringify(role.callInput)) {
+      ElMessage.warning('角色配置已变更，请重新刷新'); return;
+    }
+    Object.assign(current, { token: result.token, header: result.tokenHeader || current.header, refreshedAt: result.refreshedAt });
+    saveProjectAuthRoles(projectId, latest);
+    ElMessage.success(`角色 ${role.name} 的 Token 已刷新并应用`);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : String(error));
+  } finally { refreshingRoles.value.delete(role.id); }
 }
 
 function scheduleSourceHeartbeat(projectId: number) {
@@ -260,13 +330,17 @@ onMounted(() => {
   void resolveWindow();
   window.addEventListener('workbench-detail-mode-state', handleDetailModeState);
   window.addEventListener('workbench-sources-change', handleSourcesChange);
+  window.addEventListener(authRolesChanged, handleAuthRolesChange);
+  window.addEventListener('storage', handleAuthRoleStorage);
 });
-watch(() => route.params.id, () => { syncRoute(); void syncProjectTitle(); });
+watch(() => route.params.id, () => { syncRoute(); activeSourceId.value = ''; activeTokenId.value = ''; void syncProjectTitle(); });
 onUnmounted(() => {
   unlistenResize?.();
   if (sourceHeartbeatTimer !== null) window.clearInterval(sourceHeartbeatTimer);
   window.removeEventListener('workbench-detail-mode-state', handleDetailModeState);
   window.removeEventListener('workbench-sources-change', handleSourcesChange);
+  window.removeEventListener(authRolesChanged, handleAuthRolesChange);
+  window.removeEventListener('storage', handleAuthRoleStorage);
 });
 </script>
 
@@ -296,7 +370,8 @@ onUnmounted(() => {
 .window-token-control { width: var(--token-control-width); }
 .window-context-select { min-width: 0; width: 100%; height: var(--control-height); }
 .window-context-control :deep(.el-select__wrapper) { box-sizing: border-box; min-height: var(--control-height); height: var(--control-height); padding: 0 9px; border: 1px solid #d7dde7; border-radius: var(--control-radius); background: #fff; box-shadow: none !important; transition: border-color 160ms ease, box-shadow 160ms ease; }
-.window-context-control :deep(.el-select__wrapper.is-focused) { border-color: var(--primary-light); box-shadow: 0 0 0 2px var(--primary-soft) !important; }
+.window-context-control :deep(.el-select__wrapper.is-focused) { border-color: var(--primary-light); box-shadow: none !important; }
+.window-context-control.is-open :deep(.el-select__wrapper) { border-color: var(--primary-light); border-bottom-color: transparent; border-radius: var(--control-radius) var(--control-radius) 0 0; }
 .window-context-control :deep(.el-select__prefix) { display: inline-flex; align-items: center; gap: 6px; color: #667085; }
 .window-context-control :deep(.el-select__selected-item), .window-context-control :deep(.el-select__placeholder) { color: #475467; font-size: 12px; }
 .window-context-control :deep(.el-select__suffix) { color: #7a8799; }

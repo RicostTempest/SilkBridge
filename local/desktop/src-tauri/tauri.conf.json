@@ -24,6 +24,7 @@
         "height": 820,
         "minWidth": 980,
         "minHeight": 640,
+        "maximized": true,
         "decorations": false,
         "transparent": false,
         "shadow": true,

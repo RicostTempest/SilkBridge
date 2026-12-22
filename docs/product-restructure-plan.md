@@ -8,8 +8,8 @@
 
 | 部分 | 实际位置 | 现有能力 | Git 状态 |
 | --- | --- | --- | --- |
-| 服务器端 | `D:\Project\swagger-translation` | Spring Boot + MySQL + Vue；项目、来源、转换、软合并、缓存、心跳、来源 SSO、服务器调试代理 | 当前分支 `feat/api-data-flow-workbench`，HEAD `6a5fcea`；origin 为 `https://gitee.com/ricost/swagger-translation.git`；存在未提交改动 |
-| 本地工作台与执行器 | `D:\Project\swagger-local-workbench` | Rust + SQLite + Tauri + Vue；接口资料、调试代理、流程图、条件分支、变量/转换/断言、运行和节点记录、独立 stdio MCP | 当前分支 `codex/rust-local-workbench`，HEAD `5b0be6f`；已有独立 Git 历史，无 remote；存在较多未提交改动 |
+| 服务器端 | `swagger-translation` | Spring Boot + MySQL + Vue；项目、来源、转换、软合并、缓存、心跳、来源 SSO、服务器调试代理 | 当前分支 `feat/api-data-flow-workbench`，HEAD `6a5fcea`；存在未提交改动 |
+| 本地工作台与执行器 | `swagger-local-workbench` | Rust + SQLite + Tauri + Vue；接口资料、调试代理、流程图、条件分支、变量/转换/断言、运行和节点记录、独立 stdio MCP | 当前分支 `codex/rust-local-workbench`，HEAD `5b0be6f`；已有独立 Git 历史，无 remote；存在较多未提交改动 |
 | 文档生成扩展 | 当前服务器项目的 `agent-service/` | Python + FastAPI + LangGraph；指定接口的确定性 Markdown 生成和质量检查，当前不调用 LLM | 整个目录尚未跟踪；有独立启动入口和测试 |
 
 本地项目已经在当前项目外，不需要从服务器目录中重新拆出。`agent-service/` 是文档处理服务，不是本地执行器。
@@ -84,7 +84,7 @@ Swagger/OpenAPI 是接口资产的输入格式，转换是基础能力。流程�
 
 ## 5. 新仓库的第一阶段目录
 
-建议新本地位置：`D:\Project\SilkBridge`。先完整保留两端内部布局，减少相对路径与构建变化。
+建议新本地位置：`SilkBridge`。先完整保留两端内部布局，减少相对路径与构建变化。
 
 ```text
 SilkBridge/
@@ -210,7 +210,6 @@ SilkBridge/
 
 ### 推送与发布
 
-- 新 remote 使用用户选择的 GitHub，新仓库名称为 `SilkBridge`，默认私有；具体账号在浏览器恢复后核对。本次未建立 remote 或推送。
 - 本地全新仓库直接以 `main` 创建初始化提交。首次推送前验证文件清单和构建结果。
 - 云端、本地、文档扩展分别发布，例如 `cloud-v0.1.0`、`local-v0.1.0`、`document-agent-v0.1.0`；协议另有兼容版本。
 - CI 按目录变化触发；`contracts/` 改动同时触发 Java/Rust 协议验收。初期构建命令可分别执行 `mvn -f cloud/pom.xml clean package`、`cargo test --manifest-path local/Cargo.toml`，前端/桌面沿用对应子目录构建入口。
@@ -221,4 +220,4 @@ SilkBridge/
 
 结构搬迁只验证构建、入口和已有关键回归；针对新增语义补充必要验证：跨库 ID 绑定、导入回滚、旧数据路径兼容、协议版本与不支持能力拒绝、离线执行、报告脱敏、报告上传幂等。
 
-本地迁移已采用 SilkBridge 名称、cloud/local/services 单仓库结构与全新 main 初始化策略。数据路径统一、协议和协作业务仍属于后续实施；远程创建和推送按 docs/handoff.md 在浏览器恢复后继续。
+本地迁移已采用 SilkBridge 名称、cloud/local/services 单仓库结构与全新 main 初始化策略。数据路径统一、协议和协作业务仍属于后续实施。

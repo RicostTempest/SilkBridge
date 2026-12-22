@@ -1,5 +1,6 @@
 pub mod error;
 pub mod credentials;
+pub mod authenticators;
 pub mod executor;
 pub mod models;
 pub mod routes;
@@ -19,6 +20,7 @@ pub async fn connect_database(database_url: &str) -> Result<SqlitePool, sqlx::Er
     let options = SqliteConnectOptions::from_str(database_url)?.create_if_missing(true).foreign_keys(true);
     let pool = SqlitePool::connect_with(options).await?;
     sqlx::migrate!("./migrations").run(&pool).await?;
+    crate::authenticators::seed_example(&pool).await.map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
     Ok(pool)
 }
 

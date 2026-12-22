@@ -1,72 +1,88 @@
+<p align="center"><img src="local/desktop/src-tauri/icons/icon.png" width="84" alt="SilkBridge"></p>
+
 # SilkBridge
 
-**对接协作工作台：云端管理接口资产，本地执行联调流程。**
+SilkBridge 是一个 API 联调工作台。你可以导入 Swagger 文档，选择环境和调用角色，把多个接口串成可重复执行的流程，再逐步查看请求、响应和断言结果。
 
-Silk 是连接系统的丝线，Bridge 是协作与执行之间的桥梁。项目从 Swagger 转换工具发展而来，新的结构覆盖云端管理、本地执行和对接文档生成。现有蜘蛛风格图标作为初始视觉资产保留。
+[桌面与本地服务](local/README.md) · [云端管理](cloud/README.md) · [MCP 接入](local/docs/mcp.md) · [文档生成](services/document-agent/README.md) · [架构说明](docs/architecture.md)
 
-## 项目结构
+## 先选一个入口
 
-```text
-SilkBridge/
-├── cloud/                       # Spring Boot + MySQL + Vue 云端服务
-│   ├── backend/
-│   ├── web/
-│   ├── docs/
-│   └── pom.xml
-├── local/                       # Rust + SQLite 本地执行器
-│   ├── src/                     # HTTP 服务、执行引擎、stdio MCP
-│   ├── migrations/
-│   ├── tests/
-│   ├── desktop/                 # Tauri 2 桌面壳 + Vue UI
-│   └── packages/mcp-server/     # Node 原生 MCP 启动器
-├── services/document-agent/     # 可选：FastAPI + LangGraph 文档服务
-├── contracts/                   # 云端与本地的协议设计入口
-├── docs/                        # 架构、迁移基线、验证与接续说明
-└── scripts/                     # Windows 构建入口
-```
-
-采用单仓库管理产品，三个组件各自构建、部署和升级。本地安装程序不依赖 Java、MySQL 或 Python。
-
-## 当前能力与下一步
-
-| 部分 | 已有实现 | 后续建设 |
+| 想完成的任务 | 运行组件 | 技术栈 |
 | --- | --- | --- |
-| Cloud | 项目与 Swagger 来源管理、缓存、转换、软合并、来源认证、服务器调试代理 | 团队身份与权限、对接事项、资产版本与发布 |
-| Local | 接口资料与调试、流程图、条件/变量/转换/断言/集合节点、顺序执行、运行记录、备份、凭据存储、独立 MCP | 接收发布包、版本对应、选择性回传结果 |
-| Document Agent | 指定接口的 Markdown 生成、质量检查、确定性 LangGraph 工作流 | 补充产品协作与人工确认能力 |
+| 本地调试接口、配置认证、执行流程、查看运行记录 | [Local](local/) | Rust、SQLite、Tauri 2、Vue 3 |
+| 集中管理 Swagger 来源、缓存、转换、合并和调试代理 | [Cloud](cloud/) | Spring Boot、MySQL、Vue 3 |
+| 为选定接口生成 Markdown 联调文档并检查质量 | [Document Agent](services/document-agent/) | Python 3.11、FastAPI、LangGraph |
 
-**云端发布、本地同步、执行结果回传尚未实现。** `contracts/` 目前只有设计说明。执行引擎按有向无环图的拓扑顺序运行，尚未提供通用任意脚本或并发编排。
+三个组件可独立运行。只用桌面端时，无需启动云端或文档服务。**云端发布、本地同步和结果回传仍在设计中**，进度见 [跨端协议](contracts/README.md)。
 
-## 本地开发
+## 快速开始
 
-云端需要 JDK 17、Maven、Node.js/npm 和 MySQL。数据库连接从进程环境读取：`MYSQL_URL`、`MYSQL_USERNAME`、`MYSQL_PASSWORD`；示例见 [cloud/.env.example](cloud/.env.example)。Spring Boot 不会自动加载该文件，请在终端、IDE 或部署环境设置变量。
+以下命令使用 Windows PowerShell。先克隆仓库，之后各节均从仓库根目录开始。
 
 ```powershell
-./scripts/build-cloud.ps1 -JavaHome 'D:\Program\Java\jdk17'
-java -jar ./cloud/backend/target/silkbridge-cloud.jar
+git clone https://github.com/RicostTempest/SilkBridge.git
+Set-Location SilkBridge
 ```
 
-云端默认端口 `7362`，前端开发端口 `5173`。单独开发前端：进入 `cloud/web`，执行 `npm ci`、`npm run dev`。IDE 可导入 `cloud/pom.xml`。
+### 启动桌面工作台
 
-本地执行器需要 Rust stable，桌面构建还需要 Node.js/npm、Tauri 2 CLI、Microsoft C++ Build Tools 和 WebView2。
+准备 Rust stable、Node.js 和 npm、Microsoft C++ Build Tools、WebView2。已安装 Tauri 2 CLI 时可跳过第一行。
 
 ```powershell
-./scripts/build-local.ps1
-cargo run --manifest-path ./local/Cargo.toml --bin swagger-local-workbench
-
-# 桌面开发：先 npm ci 安装 local/desktop/ui 的依赖
-Set-Location ./local/desktop
+cargo install tauri-cli --version '^2' --locked
+Set-Location local/desktop/ui
+npm ci
+Set-Location ..
 cargo tauri dev
 ```
 
-本地 HTTP 默认监听 `127.0.0.1:7363`；桌面 UI 开发端口 `5500`。详细操作见 [local/README.md](local/README.md)，独立 MCP 使用见 [local/docs/mcp.md](local/docs/mcp.md)。
+以“创建订单后查询详情”为例，在测试环境跑通第一条流程。
 
-文档服务独立安装 Python 3.11 依赖，默认监听 `127.0.0.1:39221`，见 [services/document-agent/README.md](services/document-agent/README.md)。
+1. 新建项目，在环境管理中添加测试用 Swagger 来源并刷新接口列表。
+2. 如果接口需要认证，在授权认证中添加角色，选择固定 Token 或认证器参数方案。在顶部选择该角色。
+3. 在流程中依次添加创建订单、查询订单两个接口任务。将第一个响应中的订单 ID 提取为工作区变量 `orderId`，在第二个任务的对应参数中填写 `${vars.orderId}`。
+4. 执行流程，在运行记录中核对第二个请求携带的 ID 和返回结果。工作区变量可跨次复用，重新执行前请检查旧值。
 
-## 迁移与兼容
+流程按拓扑顺序执行，暂不支持并发。需要两阶段 SSO 或自定义数据处理时，参阅 [JS 插件协议与示例](local/docs/plugin-tools.md)。
 
-此仓库从两个原项目的当前有效工作区创建，包含未提交的应用源码；原目录保留，旧 Git 历史未导入。构建产物、依赖目录、数据库、真实环境配置及临时参考工程不进入新仓库。
+### 只启动本地 HTTP 服务
 
-对外项目名称统一为 SilkBridge；Java 包、Rust crate、桌面应用标识、凭据服务名和已有备份格式中的旧名称暂时保留，以便沿用已有数据和工具。数据库路径差异与后续改造边界见 [docs/architecture.md](docs/architecture.md)。
+安装 Rust stable 后运行以下命令。服务默认监听 `127.0.0.1:7363`。
 
-迁移来源见 [docs/migration-baseline.json](docs/migration-baseline.json)，测试记录见 [docs/validation.md](docs/validation.md)。本次只建立本地 Git，GitHub 创建和初次推送见 [docs/handoff.md](docs/handoff.md)。
+```powershell
+cargo run --locked --manifest-path local/Cargo.toml --bin swagger-local-workbench
+```
+
+在另一个终端执行 `Invoke-RestMethod http://127.0.0.1:7363/health` 检查服务和数据库。CLI 与桌面端默认使用不同的 SQLite 文件，配置方法见 [本地存储说明](local/README.md)。
+
+### 启动云端管理服务
+
+准备 JDK 17、Maven 和独立的 MySQL 数据库。按 [环境变量示例](cloud/.env.example) 在当前进程设置 `MYSQL_URL`、`MYSQL_USERNAME` 和 `MYSQL_PASSWORD`。Spring Boot 不会自动读取示例文件。启动时会执行 [初始化 SQL](cloud/backend/src/main/resources/schema.sql)。
+
+```powershell
+./scripts/build-cloud.ps1
+java -jar ./cloud/backend/target/silkbridge-cloud.jar
+```
+
+构建脚本会将前端打包进 JAR。启动后访问 [本机云端管理页](http://localhost:7362)。单独开发前端时，按 [Cloud 开发说明](cloud/README.md) 启动 Vite。
+
+## 安全与兼容
+
+- 团队权限尚未实现。请在可信网络中运行调试代理，本地服务保留回环监听。
+- 仅导入可信 JS 插件。请求、响应、运行记录和备份可能包含敏感数据，分享前请脱敏。
+- 旧版 v1 项目备份不包含插件及其参数方案。跨设备恢复前请先核对依赖，详见 [插件说明](local/docs/plugin-tools.md)。
+- 为兼容已有数据和工具，Java 包名、Rust crate、桌面应用标识及凭据键仍沿用历史名称。
+
+## 开发与验证
+
+| 检查项 | 在仓库根目录执行 |
+| --- | --- |
+| Rust 执行器与集成测试 | `cargo test --locked --manifest-path local/Cargo.toml` |
+| 桌面角色迁移测试 | `node --test local/desktop/ui/tests/authRoles.test.mjs` |
+| 桌面前端构建 | 安装依赖后执行 `npm --prefix local/desktop/ui run build` |
+| 本地构建及桌面打包 | `./scripts/build-local.ps1 -Desktop` |
+| 云端测试与打包 | `./scripts/build-cloud.ps1` |
+| 文档服务 | 按 [服务说明](services/document-agent/README.md) 安装依赖并运行测试 |
+
+更多资料见 [插件调试工具](skill/silkbridge-plugin-debug/SKILL.md)、[架构与数据路径](docs/architecture.md) 和 [历史验证记录](docs/validation.md)。

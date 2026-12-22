@@ -24,7 +24,8 @@ export interface SwaggerSource {
   weight?: number;
   sourceType?: 'STABLE' | 'DEV';
   cachePolicy?: 'STRICT' | 'FALLBACK' | 'OPTIONAL';
-  authenticatorType?: 'NONE' | 'SSO_TWO_STEP';
+  authenticatorType?: 'NONE' | 'SSO_TWO_STEP' | 'JS_PLUGIN';
+  authenticatorProfileId?: number | null;
   ssoSessionUrl?: string;
   ssoTokenUrl?: string;
   ssoAppId?: string;
@@ -49,7 +50,8 @@ export interface SourceInspectPayload {
   weight?: number;
   sourceType?: 'STABLE' | 'DEV';
   cachePolicy?: 'STRICT' | 'FALLBACK' | 'OPTIONAL';
-  authenticatorType?: 'NONE' | 'SSO_TWO_STEP';
+  authenticatorType?: 'NONE' | 'SSO_TWO_STEP' | 'JS_PLUGIN';
+  authenticatorProfileId?: number | null;
   ssoSessionUrl?: string;
   ssoTokenUrl?: string;
   ssoAppId?: string;
@@ -61,13 +63,21 @@ export interface SourceInspectPayload {
   ssoTokenJsonPath?: string;
 }
 
+export interface ToolParameter { key: string; label: string; type: 'string' | 'number' | 'boolean' | 'secret'; required: boolean; default?: string | number | boolean | null; description?: string; configurable?: boolean; }
+export interface ToolManifest { apiVersion: 1; id: string; name: string; version: string; description: string; parameters: ToolParameter[]; inputs?: ToolParameter[]; }
+export interface ToolPlugin { manifest: ToolManifest; script: string; enabled: boolean; updatedAt: string; }
+export interface ToolProfile { id: number; pluginId: string; name: string; params: Record<string, string | number | boolean>; secretKeys: string[]; }
+export interface ToolProfilePayload { pluginId: string; name: string; params: Record<string, string | number | boolean>; clearSecrets?: string[]; }
+export interface ToolOutput { result: Record<string, unknown>; }
+
 export interface MergeRequest { token?: string; tokenHeader?: string; sourceIds?: number[]; }
-export interface TokenResolveRequest { account: string; tokenHeader?: string; sourceId?: number; }
+export interface TokenResolveRequest { account?: string; input?: Record<string, unknown>; tokenHeader?: string; profileId?: number; sourceId?: number; }
 export interface TokenResolveResponse { account: string; name: string; tokenHeader: string; token: string; mode: 'AUTHENTICATOR'; refreshedAt: string; }
 export interface MergeResult { openapi: Record<string, unknown>; warnings: string[]; }
 export interface DebugProxyRequest { sourceId: number; method: string; path: string; query: Record<string, string>; headers: Record<string, string>; body?: string; }
 export interface DebugProxyResponse { status: number; headers: Record<string, string[]>; body?: string; }
 export interface ApiFlow { id: number; projectId: number; name: string; description?: string; definitionJson: string; inputSchemaJson?: string; createdAt: string; updatedAt: string; }
+export interface ApiOperation { sourceId: number; sourceName: string; method: string; path: string; operationId?: string; summary?: string; parameters: unknown[]; requestBody?: Record<string, unknown>; responses?: Record<string, unknown>; }
 export interface FlowRun { id: number; flowId: number; status: string; inputJson: string; startedAt: string; finishedAt?: string; durationMs?: number; error?: string; }
 export interface RuntimeConfig { listenPort: number; }
 
@@ -101,6 +111,7 @@ function sourcePayload(payload: Partial<SwaggerSource>) {
     source_type: payload.sourceType,
     cache_policy: payload.cachePolicy,
     authenticator_type: payload.authenticatorType,
+    authenticator_profile_id: payload.authenticatorType === 'JS_PLUGIN' ? payload.authenticatorProfileId : null,
     sso_session_url: payload.ssoSessionUrl,
     sso_token_url: payload.ssoTokenUrl,
     sso_app_id: payload.ssoAppId,
@@ -114,6 +125,17 @@ function sourcePayload(payload: Partial<SwaggerSource>) {
 }
 
 export const api = {
+  async listToolPlugins() { return (await http.get<ToolPlugin[]>('/tools/plugins')).data; },
+  async toolTemplate() { return (await http.get<{ script: string }>('/tools/plugins/template')).data.script; },
+  async importToolPlugin(script: string) { return (await http.post<{ manifest: ToolManifest }>('/tools/plugins', { script })).data; },
+  async setToolPluginEnabled(id: string, enabled: boolean) { await http.put(`/tools/plugins/${encodeURIComponent(id)}`, { enabled }); },
+  async deleteToolPlugin(id: string) { await http.delete(`/tools/plugins/${encodeURIComponent(id)}`); },
+  async listToolProfiles() { return (await http.get<ToolProfile[]>('/tools/profiles')).data; },
+  async createToolProfile(payload: ToolProfilePayload) { return (await http.post<ToolProfile>('/tools/profiles', payload)).data; },
+  async updateToolProfile(id: number, payload: ToolProfilePayload) { return (await http.put<ToolProfile>(`/tools/profiles/${id}`, payload)).data; },
+  async deleteToolProfile(id: number) { await http.delete(`/tools/profiles/${id}`); },
+  async runToolProfile(id: number, input: Record<string, unknown>) { return (await http.post<ToolOutput>(`/tools/profiles/${id}/run`, { input })).data; },
+
   async listProjects() {
     const { data } = await http.get<Project[]>('/projects');
     return data;
@@ -141,8 +163,11 @@ export const api = {
     const { data } = await http.get<SwaggerSource[]>(`/projects/${projectId}/sources`);
     return data;
   },
-  async heartbeatSources(projectId: number) {
-    return (await http.post<SwaggerSource[]>(`/projects/${projectId}/sources/heartbeat`)).data;
+  async listOperations(projectId: number) {
+    return (await http.get<ApiOperation[]>(`/projects/${projectId}/operations`)).data;
+  },
+  async heartbeatSources(projectId: number, sourceId?: number) {
+    return (await http.post<SwaggerSource[]>(`/projects/${projectId}/sources/heartbeat${sourceId === undefined ? '' : `?sourceId=${sourceId}`}`)).data;
   },
   async createSource(projectId: number, payload: Partial<SwaggerSource>) {
     const { data } = await http.post<SwaggerSource>(`/projects/${projectId}/sources`, sourcePayload(payload));
@@ -157,6 +182,7 @@ export const api = {
       source_type: payload.sourceType,
       cache_policy: payload.cachePolicy,
       authenticator_type: payload.authenticatorType,
+    authenticator_profile_id: payload.authenticatorType === 'JS_PLUGIN' ? payload.authenticatorProfileId : null,
       sso_session_url: payload.ssoSessionUrl,
       sso_token_url: payload.ssoTokenUrl,
       sso_app_id: payload.ssoAppId,
@@ -240,5 +266,11 @@ export const api = {
   },
   async getFlowRun(projectId: number, runId: number) {
     return (await http.get<{ run: FlowRun; nodes: Record<string, unknown>[] }>(`/projects/${projectId}/flow-runs/${runId}`)).data;
+  },
+  async listFlowWorkspaceVariables(projectId: number) {
+    return (await http.get<Record<string, unknown>>(`/projects/${projectId}/flow-workspace/variables`)).data;
+  },
+  async clearFlowWorkspaceVariables(projectId: number) {
+    await http.delete(`/projects/${projectId}/flow-workspace/variables`);
   }
 };

@@ -54,27 +54,36 @@
           <div v-loading="environmentLoading" class="settings-inline-list">
             <article v-for="(environment, index) in environments" :key="environment.localId" class="settings-inline-card">
               <div class="settings-inline-card-head"><el-input v-model="environment.name" :placeholder="`环境 ${index + 1}`" /><div class="settings-inline-card-actions"><el-switch v-model="environment.enabled" active-text="启用" /><el-button :icon="Minus" circle title="删除环境" aria-label="删除环境" @click="removeEnvironment(environment)" /></div></div>
-              <div class="settings-inline-grid"><label><span>Swagger 地址</span><el-input v-model="environment.url" placeholder="http://host/v2/api-docs" /></label><label><span>Token Header</span><el-input v-model="environment.authHeader" placeholder="Authorization" /></label><label><span>环境类型</span><el-select v-model="environment.sourceType" @change="syncCachePolicy(environment)"><el-option label="服务器" value="STABLE" /><el-option label="研发本地" value="DEV" /></el-select></label><label><span>缓存策略</span><el-select v-model="environment.cachePolicy"><el-option label="严格实时" value="STRICT" :disabled="environment.sourceType === 'DEV'" /><el-option label="失败用缓存" value="FALLBACK" /><el-option label="失败跳过" value="OPTIONAL" /></el-select></label><label><span>来源权重</span><el-input-number v-model="environment.weight" :min="-999" :max="999" controls-position="right" /></label><label><span>认证器</span><el-select v-model="environment.authenticatorType"><el-option label="不启用" value="NONE" /><el-option label="两阶段 SSO" value="SSO_TWO_STEP" /></el-select></label></div>
-              <div v-if="environment.authenticatorType === 'SSO_TWO_STEP'" class="settings-inline-subsection"><div class="settings-inline-subsection-head"><strong>两阶段 SSO</strong><span>用于测试连接和刷新鉴权 Token，保存后对当前环境生效。</span></div><div class="settings-inline-grid"><label><span>Session URL</span><el-input v-model="environment.ssoSessionUrl" placeholder="https://sso.example.com/session" /></label><label><span>Token URL</span><el-input v-model="environment.ssoTokenUrl" placeholder="https://sso.example.com/token" /></label><label><span>App ID</span><el-input v-model="environment.ssoAppId" placeholder="SSO 应用标识" /></label><label><span>测试账号</span><el-input v-model="environment.authenticatorAccount" placeholder="不保存，仅用于连接测试" /></label></div></div>
+              <div class="settings-inline-grid"><label><span>Swagger 地址</span><el-input v-model="environment.url" placeholder="http://host/v2/api-docs" /></label><label><span>环境类型</span><el-select v-model="environment.sourceType" @change="syncCachePolicy(environment)"><el-option label="服务器" value="STABLE" /><el-option label="研发本地" value="DEV" /></el-select></label><label><span>缓存策略</span><el-select v-model="environment.cachePolicy"><el-option label="严格实时" value="STRICT" :disabled="environment.sourceType === 'DEV'" /><el-option label="失败用缓存" value="FALLBACK" /><el-option label="失败跳过" value="OPTIONAL" /></el-select></label><label><span>来源权重</span><el-input-number v-model="environment.weight" :min="-999" :max="999" controls-position="right" /></label></div>
               <div class="settings-inline-card-foot"><el-tag v-if="environment.message" :type="environment.status === 'error' ? 'danger' : environment.status === 'ok' ? 'success' : 'warning'" effect="plain">{{ environment.message }}</el-tag><span></span><div class="settings-inline-card-foot-actions"><el-button :loading="environment.status === 'checking'" @click="checkEnvironment(environment)">测试连接</el-button><el-button type="primary" :loading="environment.status === 'saving'" @click="saveEnvironment(environment)">保存</el-button></div></div>
             </article>
             <el-alert v-if="environmentLoadError" :title="environmentLoadError" type="error" :closable="false" show-icon />
             <el-empty v-else-if="!environmentLoading && !environments.length" description="还没有配置环境" />
           </div>
         </template>
+        <template v-else-if="section === 'plugins'"><PluginManager @changed="loadTools" /></template>
         <template v-else-if="section === 'headers'">
           <div class="settings-section-heading"><div><h2>请求过滤</h2><p>使用 header.version、body.data.test 这类路径定位工作区预览内容。</p></div></div>
           <RequestFilterTable v-model="requestFilterNames" />
         </template>
         <template v-else-if="section === 'auth'">
-          <div class="settings-section-heading"><div><h2>鉴权配置</h2><p>管理当前环境的 Token 角色和默认身份，所有角色统一提交。</p></div><div class="settings-section-heading-actions"><el-button type="primary" @click="addToken('BOUND')"><Plus :size="15" />绑定模式</el-button><el-button type="primary" plain :disabled="activeEnvironment?.authenticatorType !== 'SSO_TWO_STEP'" @click="addToken('AUTHENTICATOR')"><RefreshCw :size="15" />认证器模式</el-button></div></div>
+          <div class="settings-section-heading"><div><h2>授权认证</h2><p>管理项目角色。每个角色独立配置授权方式，保存后可在头部栏选择，适用于任意环境。</p></div><el-button type="primary" @click="addToken('BOUND')"><Plus :size="15" />添加角色</el-button></div>
           <div class="settings-inline-list">
             <article v-for="profile in tokens" :key="profile.id" class="settings-inline-card">
-              <div class="settings-inline-card-head"><el-input v-model="profile.name" placeholder="用户名称" /><div class="settings-inline-card-actions"><el-tag effect="plain">{{ profile.mode === 'AUTHENTICATOR' ? '认证器模式' : '绑定模式' }}</el-tag><el-button :icon="Minus" circle title="删除用户" aria-label="删除用户" @click="removeToken(profile)" /></div></div>
-              <div class="settings-inline-grid"><label><span>Token Header</span><el-input v-model="profile.header" placeholder="Authorization" /></label><label><span>Token 值</span><el-input v-model="profile.token" type="password" show-password :disabled="profile.mode === 'AUTHENTICATOR'" placeholder="输入 Token" /></label><label v-if="profile.mode === 'AUTHENTICATOR'"><span>授权账号</span><el-input v-model="profile.account" placeholder="输入 SSO 授权账号" /></label><label v-if="profile.refreshedAt"><span>最近刷新</span><el-input :model-value="profile.refreshedAt" disabled /></label></div>
-              <div v-if="profile.mode === 'AUTHENTICATOR'" class="settings-inline-card-foot"><span class="settings-muted">{{ profile.refreshedAt ? `最近刷新：${profile.refreshedAt}` : '认证器 Token 尚未刷新' }}</span><el-button :loading="profile.status === 'refreshing'" @click="refreshToken(profile)">刷新 Token</el-button></div>
+              <div class="settings-inline-card-head"><el-input v-model="profile.name" placeholder="角色名称，例如开发、管理员" /><div class="settings-inline-card-actions"><el-button :icon="Minus" circle title="删除角色" aria-label="删除角色" @click="removeToken(profile)" /></div></div>
+              <div class="settings-inline-grid">
+                <label><span>授权方式</span><el-select :model-value="roleAuthenticatorSelection(profile)" @change="chooseRoleAuthenticator(profile, $event)"><el-option label="固定 Token" value="BOUND" /><el-option v-if="profile.mode === 'AUTHENTICATOR' && !profile.authenticatorProfileId" label="请选择认证器参数方案" value="AUTHENTICATOR" disabled /><el-option v-if="profile.authenticatorProfileId && !toolProfiles.some(item => item.id === profile.authenticatorProfileId)" label="参数方案已删除，请重新选择" :value="`plugin:${profile.authenticatorProfileId}`" disabled /><el-option v-for="scheme in toolProfiles" :key="scheme.id" :label="profileLabel(scheme)" :value="`plugin:${scheme.id}`" :disabled="!toolPlugins.find(item => item.manifest.id === scheme.pluginId)?.enabled" /></el-select></label>
+                <label><span>Token Header</span><el-input v-model="profile.header" placeholder="Authorization" /></label>
+                <label><span>Token 值</span><el-input v-model="profile.token" type="password" show-password :disabled="profile.mode === 'AUTHENTICATOR'" :placeholder="profile.mode === 'AUTHENTICATOR' ? '运行认证器后填入' : '输入 Token'" /></label>
+                <label v-if="profile.refreshedAt"><span>最近刷新</span><el-input :model-value="profile.refreshedAt" disabled /></label>
+              </div>
+              <template v-if="profile.mode === 'AUTHENTICATOR'">
+                <ToolInputFields v-if="inputFields(profile).length" :fields="inputFields(profile)" :model-value="tokenCallInput(profile)" @update:model-value="setTokenCallInput(profile, $event)" />
+                <el-input v-else-if="profile.authenticatorProfileId" v-model="roleInputJson[profile.id]" type="textarea" placeholder="调用输入 JSON，例如 {}" :rows="3" />
+                <div class="settings-inline-card-foot"><el-button link type="primary" @click="section = 'plugins'">管理认证器与参数方案</el-button><el-button :disabled="!profile.authenticatorProfileId" :loading="profile.status === 'refreshing'" @click="refreshToken(profile)">运行认证器并更新 Token</el-button></div>
+              </template>
             </article>
-            <el-empty v-if="!tokens.length" description="还没有鉴权角色" />
+            <el-empty v-if="!tokens.length" description="还没有角色，添加后保存即可在头部栏选择" />
           </div>
         </template>
         <template v-else></template>
@@ -85,7 +94,7 @@
             <el-button v-if="section === 'base'" type="primary" :loading="saving" @click="saveBase">保存项目</el-button>
             <el-button v-else-if="section === 'app'" type="primary" @click="saveAppSettings">保存应用设置</el-button>
             <el-button v-else-if="section === 'headers'" type="primary" :loading="headerSaving" @click="saveHeaders">保存过滤</el-button>
-            <el-button v-else-if="section === 'auth'" type="primary" :loading="authSaving" @click="saveTokens">保存鉴权</el-button>
+            <el-button v-else-if="section === 'auth'" type="primary" :loading="authSaving" @click="saveTokens">保存角色</el-button>
             <el-button type="primary" plain @click="close">关闭设置</el-button>
           </div>
         </footer>
@@ -109,12 +118,17 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { Brackets, Cloud, Download, KeyRound, Layers3, Minus, Plus, RefreshCw, Server, Settings, SlidersHorizontal, Sparkles, Sun, UsersRound } from 'lucide-vue-next';
-import { api, type Project, type SwaggerSource } from '../api/client';
+import { api, type Project, type SwaggerSource, type ToolPlugin, type ToolProfile, type ToolParameter } from '../api/client';
 import { createUuid } from '../utils/uuid';
+import PluginManager from './PluginManager.vue';
+import ToolInputFields from './ToolInputFields.vue';
+import { withInputDefaults } from '../utils/toolInputs';
+import { readProjectAuthRoles, saveProjectAuthRoles, type AuthRole } from '../utils/authRoles';
+import { legacySsoPlugin } from '../utils/legacySsoPlugin';
 import RequestFilterTable from './RequestFilterTable.vue';
 import { normalizeRequestFilterPath, normalizeRequestFilters, parseRequestFilters, serializeRequestFilters, type RequestFilter } from '../utils/requestFilters';
 
-type Section = 'base' | 'app' | 'environment' | 'headers' | 'auth' | 'swagger';
+type Section = 'base' | 'app' | 'environment' | 'headers' | 'auth' | 'plugins' | 'swagger';
 const props = defineProps<{ modelValue: boolean; project: Project | null; activeSourceId?: string; initialSection?: Section }>();
 const emit = defineEmits<{ 'update:modelValue': [value: boolean]; saved: [project: Project]; close: [] }>();
 const visible = ref(props.modelValue);
@@ -125,15 +139,19 @@ const environmentLoadError = ref('');
 const headerSaving = ref(false);
 const authSaving = ref(false);
 const environments = ref<EnvironmentDraft[]>([]);
+const toolPlugins = ref<ToolPlugin[]>([]);
+const toolProfiles = ref<ToolProfile[]>([]);
 const headers = ref<RequestFilter[]>([]);
 const requestFilterNames = ref<RequestFilter[]>([]);
-interface TokenProfile { id: string; name: string; header: string; token: string; mode: 'BOUND' | 'AUTHENTICATOR'; account?: string; refreshedAt?: string; status?: 'refreshing' | 'error'; }
+type TokenProfile = AuthRole;
 const tokens = ref<TokenProfile[]>([]);
+// Secret invocation values and untyped JSON stay in memory; declared non-secret role inputs can be saved.
+const roleInputs = ref<Record<string, Record<string, unknown>>>({});
+const roleInputJson = ref<Record<string, string>>({});
 const form = reactive({ name: '', description: '', icon: '', proxyPrefix: '' });
 const runtimePort = ref(7363);
 const runtimePortDraft = ref(7363);
-interface EnvironmentDraft extends SwaggerSource { localId: string; authenticatorAccount?: string; status?: 'checking' | 'saving' | 'ok' | 'error'; message?: string; }
-const activeEnvironment = computed(() => environments.value.find((item) => String(item.id) === String(props.activeSourceId)) || environments.value.find((item) => item.enabled) || environments.value[0]);
+interface EnvironmentDraft extends SwaggerSource { localId: string; status?: 'checking' | 'saving' | 'ok' | 'error'; message?: string; }
 const baseEditorVisible = ref(false);
 const baseEditorField = ref<'name' | 'description' | 'icon' | 'prefix'>('name');
 const projectIconOptions = [
@@ -150,21 +168,22 @@ const menu = [
   { key: 'app' as Section, label: '应用设置', icon: SlidersHorizontal },
   { key: 'environment' as Section, label: '环境管理', icon: Server },
   { key: 'headers' as Section, label: '请求过滤', icon: Brackets },
-  { key: 'auth' as Section, label: '身份与鉴权', icon: KeyRound }
+  { key: 'plugins' as Section, label: '认证器管理', icon: Layers3 },
+  { key: 'auth' as Section, label: '授权认证', icon: KeyRound }
 ];
 const sectionActionHint = computed(() => {
   if (section.value === 'app') return '应用设置保存后需要重启桌面应用，新的监听端口才会生效。';
   if (section.value === 'environment') return '环境配置按卡片独立保存，测试连接不会自动保存修改。';
   if (section.value === 'headers') return '请求过滤规则统一提交，保存后立即应用到工作台。';
-  if (section.value === 'auth') return '鉴权角色统一保存到当前项目和环境。';
+  if (section.value === 'plugins') return '插件与参数方案全局复用，导入或更新后立即生效。';
+  if (section.value === 'auth') return '角色统一保存到当前项目，供头部栏选择，切换环境不影响角色。';
   if (section.value === 'swagger') return 'Swagger 数据为只读入口，无需单独保存。';
   return '项目名称、简介和图标可分别编辑。';
 });
 
 watch(() => props.modelValue, (value) => { visible.value = value; if (value) void load(); }, { immediate: true });
 watch(visible, (value) => emit('update:modelValue', value));
-watch(() => props.project, () => { if (visible.value) void load(); });
-watch(() => props.activeSourceId, () => { if (visible.value) void loadTokens(); });
+watch(() => props.project?.id, () => { if (visible.value) void load(); });
 watch(() => props.initialSection, (value) => { if (value) section.value = value === 'swagger' ? 'base' : value; });
 
 async function load() {
@@ -180,11 +199,45 @@ async function load() {
     runtimePortDraft.value = config.listenPort;
   } catch { /* Keep the default for browser preview or an older service. */ }
   await loadEnvironments(currentProject.id);
+  await loadTools();
   headers.value = parseRequestFilters(currentProject.headerFilters);
   requestFilterNames.value = headers.value.map((rule) => ({ ...rule }));
-  await loadTokens();
+  await loadTokens(currentProject.id);
 }
 
+async function loadTools() {
+  try { [toolPlugins.value, toolProfiles.value] = await Promise.all([api.listToolPlugins(), api.listToolProfiles()]); }
+  catch (error) { ElMessage.error(errorMessage(error, '插件列表加载失败')); }
+}
+function roleAuthenticatorSelection(profile: TokenProfile) {
+  return profile.mode === 'BOUND' ? 'BOUND' : profile.authenticatorProfileId ? `plugin:${profile.authenticatorProfileId}` : 'AUTHENTICATOR';
+}
+function chooseRoleAuthenticator(profile: TokenProfile, selection: string) {
+  profile.mode = selection.startsWith('plugin:') ? 'AUTHENTICATOR' : 'BOUND';
+  profile.authenticatorProfileId = selection.startsWith('plugin:') ? Number(selection.slice(7)) : undefined;
+  profile.legacySourceId = undefined;
+  profile.token = ''; profile.refreshedAt = undefined; profile.account = '';
+  profile.callInput = undefined;
+  roleInputs.value[profile.id] = {}; roleInputJson.value[profile.id] = '{}';
+}
+function inputFields(profile: TokenProfile): ToolParameter[] {
+  const scheme = toolProfiles.value.find(item => item.id === profile.authenticatorProfileId);
+  return toolPlugins.value.find(item => item.manifest.id === scheme?.pluginId)?.manifest.inputs || [];
+}
+function tokenCallInput(profile: TokenProfile) {
+  const fields = inputFields(profile);
+  const values = { ...profile.callInput, ...roleInputs.value[profile.id] };
+  if (fields.some(field => field.key === 'account' && field.type !== 'secret')) values.account = profile.account || '';
+  return withInputDefaults(fields, values);
+}
+function setTokenCallInput(profile: TokenProfile, values: Record<string, unknown>) {
+  roleInputs.value[profile.id] = values;
+  if (typeof values.account === 'string' && inputFields(profile).some(field => field.key === 'account' && field.type !== 'secret')) profile.account = values.account;
+}
+function profileLabel(profile: ToolProfile) {
+  const plugin = toolPlugins.value.find(item => item.manifest.id === profile.pluginId);
+  return `${plugin?.manifest.name || profile.pluginId} / ${profile.name}${plugin?.enabled ? '' : '（已停用）'}`;
+}
 async function loadEnvironments(projectId: number) {
   environmentLoading.value = true;
   environmentLoadError.value = '';
@@ -196,19 +249,43 @@ async function loadEnvironments(projectId: number) {
   } finally { environmentLoading.value = false; }
 }
 
-async function loadTokens() {
-  if (!props.project) return;
+async function loadTokens(projectId = props.project?.id) {
+  if (!projectId || projectId !== props.project?.id || environmentLoadError.value) return;
+  const legacySources = [...environments.value];
   try {
-    const sourceKey = props.activeSourceId || 'default';
-    const raw = localStorage.getItem(`swagger-translation:tokens:${props.project.id}:${sourceKey}`) || localStorage.getItem(`swagger-translation:tokens:${props.project.id}`) || '[]';
-    const parsed = JSON.parse(raw);
-    tokens.value = Array.isArray(parsed) ? parsed.map(normalizeToken) : [];
-  } catch { tokens.value = []; }
-}
-
-function normalizeToken(value: unknown, index: number): TokenProfile {
-  const item = value && typeof value === 'object' ? value as Partial<TokenProfile> : {};
-  return { id: typeof item.id === 'string' && item.id ? item.id : `token-${index}`, name: item.name || `用户 ${index + 1}`, header: item.header || 'Authorization', token: item.token || '', mode: item.mode === 'AUTHENTICATOR' ? 'AUTHENTICATOR' : 'BOUND', account: item.account || '', refreshedAt: item.refreshedAt };
+    const rolesToMigrate = readProjectAuthRoles(projectId, legacySources);
+    tokens.value = rolesToMigrate;
+    roleInputs.value = {}; roleInputJson.value = {};
+    // Old SSO roles gain their own reusable scheme before retiring the environment binding.
+    for (const source of legacySources) {
+      if (source.authenticatorType !== 'SSO_TWO_STEP') continue;
+      const roles = rolesToMigrate.filter(role => role.legacySourceId === source.id && !role.authenticatorProfileId);
+      if (!roles.length) continue;
+      const params = { sessionUrl: source.ssoSessionUrl || '', tokenUrl: source.ssoTokenUrl || '', appId: source.ssoAppId || '' };
+      if (!params.sessionUrl || !params.tokenUrl || !params.appId) continue;
+      const pluginId = `legacy-sso-${projectId}-${source.id}`;
+      let scheme = toolProfiles.value.find(item => item.pluginId === pluginId);
+      if (!scheme) {
+        // Freeze the legacy protocol in its own plugin, preserving customized field names too.
+        const { script } = legacySsoPlugin(await api.toolTemplate(), projectId, source);
+        await api.importToolPlugin(script);
+        toolPlugins.value = await api.listToolPlugins();
+        scheme = await api.createToolProfile({ pluginId, name: `${source.name} SSO（迁移）`, params });
+        toolProfiles.value.push(scheme);
+      }
+      for (const role of roles) role.authenticatorProfileId = scheme.id;
+    }
+    saveProjectAuthRoles(projectId, rolesToMigrate);
+    let detached = false;
+    // The old columns remain readable to legacy clients, but are no longer active desktop bindings.
+    for (const source of legacySources) {
+      if (!['JS_PLUGIN', 'SSO_TWO_STEP'].includes(source.authenticatorType || '')) continue;
+      if (rolesToMigrate.some(role => role.legacySourceId === source.id && !role.authenticatorProfileId)) continue;
+      const saved = await api.updateSource(projectId, source.id, { ...source, authenticatorType: 'NONE', authenticatorProfileId: null });
+      Object.assign(source, saved); detached = true;
+    }
+    if (detached) window.dispatchEvent(new CustomEvent('workbench-sources-change'));
+  } catch (error) { ElMessage.error(errorMessage(error, '角色迁移失败，原角色配置已保留')); }
 }
 
 async function saveBase() {
@@ -287,31 +364,46 @@ async function saveHeaders() {
     ElMessage.error(errorMessage(error, '请求过滤保存失败'));
   } finally { headerSaving.value = false; }
 }
-function addEnvironment() { environments.value.push({ localId: createUuid(), id: 0, projectId: props.project?.id || 0, name: '', url: '', authHeader: 'Authorization', enabled: true, weight: 0, sourceType: 'STABLE', cachePolicy: 'STRICT', authenticatorType: 'NONE', ssoSessionUrl: '', ssoTokenUrl: '', ssoAppId: '', authenticatorAccount: '' }); }
+function addEnvironment() { environments.value.push({ localId: createUuid(), id: 0, projectId: props.project?.id || 0, name: '', url: '', authHeader: 'Authorization', enabled: true, weight: 0, sourceType: 'STABLE', cachePolicy: 'STRICT', authenticatorType: 'NONE', ssoSessionUrl: '', ssoTokenUrl: '', ssoAppId: '' }); }
 function syncCachePolicy(environment: EnvironmentDraft) { if (environment.sourceType === 'DEV' && environment.cachePolicy === 'STRICT') environment.cachePolicy = 'FALLBACK'; }
 async function removeEnvironment(environment: EnvironmentDraft) { try { if (props.project && environment.id) await api.deleteSource(props.project.id, environment.id); environments.value = environments.value.filter((item) => item.localId !== environment.localId); window.dispatchEvent(new CustomEvent('workbench-sources-change')); } catch (error) { ElMessage.error(errorMessage(error, '环境删除失败')); } }
-async function saveEnvironment(environment: EnvironmentDraft) { if (!props.project || !environment.name.trim() || !environment.url.trim()) { ElMessage.warning('请填写环境名称和 Swagger 地址'); return; } environment.status = 'saving'; try { const payload = { name: environment.name.trim(), url: environment.url.trim(), authHeader: environment.authHeader?.trim(), weight: environment.weight, sourceType: environment.sourceType, cachePolicy: environment.cachePolicy, enabled: environment.enabled, authenticatorType: environment.authenticatorType, ssoSessionUrl: environment.ssoSessionUrl?.trim(), ssoTokenUrl: environment.ssoTokenUrl?.trim(), ssoAppId: environment.ssoAppId?.trim(), ssoSessionAccountField: environment.ssoSessionAccountField, ssoSessionAppIdField: environment.ssoSessionAppIdField, ssoSessionCodeJsonPath: environment.ssoSessionCodeJsonPath, ssoTokenSessionCodeField: environment.ssoTokenSessionCodeField, ssoTokenAppIdField: environment.ssoTokenAppIdField, ssoTokenJsonPath: environment.ssoTokenJsonPath }; if (environment.id) { const saved = await api.updateSource(props.project.id, environment.id, payload); Object.assign(environment, saved); } else { const saved = await api.createSource(props.project.id, payload); Object.assign(environment, saved, { localId: `saved-${saved.id}` }); } environment.status = 'ok'; environment.message = '环境配置已保存'; window.dispatchEvent(new CustomEvent('workbench-sources-change')); } catch (error) { environment.status = 'error'; environment.message = error instanceof Error ? error.message : String(error); } }
-async function checkEnvironment(environment: EnvironmentDraft) { if (!props.project || !environment.url.trim()) { ElMessage.warning('请先填写 Swagger 地址，再测试连接'); return; } environment.status = 'checking'; try { const result = await api.inspectSource(props.project.id, { name: environment.name.trim() || '临时环境', url: environment.url.trim(), authHeader: environment.authHeader || 'Authorization', weight: environment.weight, sourceType: environment.sourceType, cachePolicy: environment.cachePolicy, authenticatorType: environment.authenticatorType, ssoSessionUrl: environment.ssoSessionUrl, ssoTokenUrl: environment.ssoTokenUrl, ssoAppId: environment.ssoAppId, ssoSessionAccountField: environment.ssoSessionAccountField, ssoSessionAppIdField: environment.ssoSessionAppIdField, ssoSessionCodeJsonPath: environment.ssoSessionCodeJsonPath, ssoTokenSessionCodeField: environment.ssoTokenSessionCodeField, ssoTokenAppIdField: environment.ssoTokenAppIdField, ssoTokenJsonPath: environment.ssoTokenJsonPath }); environment.status = 'ok'; environment.message = `检测到 ${countOperations(result)} 个接口`; } catch (error) { environment.status = 'error'; environment.message = error instanceof Error ? error.message : String(error); } }
-function addToken(mode: TokenProfile['mode']) { tokens.value.push({ id: createUuid(), name: tokens.value.length ? `用户 ${tokens.value.length + 1}` : '默认用户', header: 'Authorization', token: '', mode, account: '' }); }
+async function saveEnvironment(environment: EnvironmentDraft) { if (!props.project || !environment.name.trim() || !environment.url.trim()) { ElMessage.warning('请填写环境名称和 Swagger 地址'); return; } environment.status = 'saving'; try { const payload = { name: environment.name.trim(), url: environment.url.trim(), authHeader: environment.authHeader?.trim(), credentialRef: environment.credentialRef, routePrefix: environment.routePrefix, weight: environment.weight, sourceType: environment.sourceType, cachePolicy: environment.cachePolicy, enabled: environment.enabled, authenticatorType: 'NONE' as const, authenticatorProfileId: null, ssoSessionUrl: environment.ssoSessionUrl?.trim(), ssoTokenUrl: environment.ssoTokenUrl?.trim(), ssoAppId: environment.ssoAppId?.trim(), ssoSessionAccountField: environment.ssoSessionAccountField, ssoSessionAppIdField: environment.ssoSessionAppIdField, ssoSessionCodeJsonPath: environment.ssoSessionCodeJsonPath, ssoTokenSessionCodeField: environment.ssoTokenSessionCodeField, ssoTokenAppIdField: environment.ssoTokenAppIdField, ssoTokenJsonPath: environment.ssoTokenJsonPath }; if (environment.id) { const saved = await api.updateSource(props.project.id, environment.id, payload); Object.assign(environment, saved); } else { const saved = await api.createSource(props.project.id, payload); Object.assign(environment, saved, { localId: `saved-${saved.id}` }); } environment.status = 'ok'; environment.message = '环境配置已保存'; window.dispatchEvent(new CustomEvent('workbench-sources-change')); } catch (error) { environment.status = 'error'; environment.message = error instanceof Error ? error.message : String(error); } }
+async function checkEnvironment(environment: EnvironmentDraft) { if (!props.project || !environment.url.trim()) { ElMessage.warning('请先填写 Swagger 地址，再测试连接'); return; } environment.status = 'checking'; try { const result = await api.inspectSource(props.project.id, { name: environment.name.trim() || '临时环境', url: environment.url.trim(), authHeader: environment.authHeader || 'Authorization', weight: environment.weight, sourceType: environment.sourceType, cachePolicy: environment.cachePolicy, authenticatorType: 'NONE' as const, authenticatorProfileId: null, ssoSessionUrl: environment.ssoSessionUrl, ssoTokenUrl: environment.ssoTokenUrl, ssoAppId: environment.ssoAppId, ssoSessionAccountField: environment.ssoSessionAccountField, ssoSessionAppIdField: environment.ssoSessionAppIdField, ssoSessionCodeJsonPath: environment.ssoSessionCodeJsonPath, ssoTokenSessionCodeField: environment.ssoTokenSessionCodeField, ssoTokenAppIdField: environment.ssoTokenAppIdField, ssoTokenJsonPath: environment.ssoTokenJsonPath }); environment.status = 'ok'; environment.message = `检测到 ${countOperations(result)} 个接口`; } catch (error) { environment.status = 'error'; environment.message = error instanceof Error ? error.message : String(error); } }
+function addToken(mode: TokenProfile['mode']) { tokens.value.push({ id: createUuid(), name: tokens.value.length ? `角色 ${tokens.value.length + 1}` : '默认角色', header: 'Authorization', token: '', mode, account: '' }); }
 function removeToken(profile: TokenProfile) { tokens.value = tokens.value.filter((item) => item.id !== profile.id); }
-function setDefault(_profile: TokenProfile) { /* The workbench uses the selected token id, not a second default flag. */ }
-function tokenKey() { return props.project ? `swagger-translation:tokens:${props.project.id}:${props.activeSourceId || 'default'}` : ''; }
-async function saveTokens() { if (!props.project) return; authSaving.value = true; try { localStorage.setItem(tokenKey(), JSON.stringify(tokens.value)); ElMessage.success('身份与鉴权已保存'); } finally { authSaving.value = false; } }
+async function saveTokens() {
+  if (!props.project) return;
+  if (tokens.value.some(role => !role.name.trim() || !role.header.trim())) { ElMessage.warning('请填写角色名称和 Token Header'); return; }
+  if (tokens.value.some(role => role.mode === 'AUTHENTICATOR' && !role.authenticatorProfileId)) { ElMessage.warning('请为认证器角色选择参数方案'); return; }
+  authSaving.value = true;
+  try {
+    for (const role of tokens.value) {
+      const values = tokenCallInput(role);
+      const fields = inputFields(role);
+      role.callInput = Object.fromEntries(fields.filter(field => field.type !== 'secret' && values[field.key] !== undefined).map(field => [field.key, values[field.key] as string | number | boolean]));
+      if (fields.some(field => field.key === 'account' && field.type === 'secret')) role.account = '';
+    }
+    saveProjectAuthRoles(props.project.id, tokens.value); ElMessage.success('项目角色已保存，头部栏已更新');
+  }
+  catch (error) { ElMessage.error(errorMessage(error, '角色保存失败')); }
+  finally { authSaving.value = false; }
+}
 async function refreshToken(profile: TokenProfile) {
   if (!props.project || profile.mode !== 'AUTHENTICATOR') return;
-  if (!profile.account?.trim()) { ElMessage.warning('请先填写授权账号'); return; }
+  if (!profile.authenticatorProfileId) { ElMessage.warning('请选择认证器参数方案'); return; }
   profile.status = 'refreshing';
   try {
     const result = await api.resolveAuthenticatorToken(props.project.id, {
-      account: profile.account.trim(),
+      account: profile.account?.trim() || '',
+      input: inputFields(profile).length ? tokenCallInput(profile) : JSON.parse(roleInputJson.value[profile.id] || '{}'),
       tokenHeader: profile.header || 'Authorization',
-      sourceId: Number(activeEnvironment.value?.id || props.activeSourceId || 0) || undefined
+      profileId: profile.authenticatorProfileId
     });
     profile.token = result.token;
     profile.header = result.tokenHeader || profile.header;
     profile.refreshedAt = result.refreshedAt;
     profile.status = undefined;
-    ElMessage.success(`Token 已刷新：${profile.name || '未命名用户'}`);
+    ElMessage.success(`Token 已刷新，保存角色后应用：${profile.name || '未命名用户'}`);
   } catch (error) {
     profile.status = 'error';
     ElMessage.error(errorMessage(error, 'Token 刷新失败'));

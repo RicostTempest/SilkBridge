@@ -29,6 +29,7 @@ pub struct SwaggerSource {
     pub source_type: String,
     pub cache_policy: String,
     pub authenticator_type: String,
+    pub authenticator_profile_id: Option<i64>,
     pub sso_session_url: Option<String>,
     pub sso_token_url: Option<String>,
     pub sso_app_id: Option<String>,
@@ -83,6 +84,7 @@ pub struct CreateSource {
     pub source_type: Option<String>,
     pub cache_policy: Option<String>,
     pub authenticator_type: Option<String>,
+    pub authenticator_profile_id: Option<i64>,
     pub sso_session_url: Option<String>,
     pub sso_token_url: Option<String>,
     pub sso_app_id: Option<String>,
@@ -106,6 +108,7 @@ pub struct UpdateSource {
     pub source_type: Option<String>,
     pub cache_policy: Option<String>,
     pub authenticator_type: Option<String>,
+    pub authenticator_profile_id: Option<i64>,
     pub sso_session_url: Option<String>,
     pub sso_token_url: Option<String>,
     pub sso_app_id: Option<String>,
@@ -150,6 +153,7 @@ pub struct InspectSource {
     pub source_type: Option<String>,
     pub cache_policy: Option<String>,
     pub authenticator_type: Option<String>,
+    pub authenticator_profile_id: Option<i64>,
     pub sso_session_url: Option<String>,
     pub sso_token_url: Option<String>,
     pub sso_app_id: Option<String>,
@@ -164,9 +168,12 @@ pub struct InspectSource {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TokenResolveRequest {
+    #[serde(default)]
     pub account: String,
+    pub input: Option<serde_json::Value>,
     pub token_header: Option<String>,
     pub source_id: Option<i64>,
+    pub profile_id: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -188,6 +195,8 @@ pub struct ApiOperation {
     pub operation_id: Option<String>,
     pub summary: Option<String>,
     pub parameters: serde_json::Value,
+    pub request_body: serde_json::Value,
+    pub responses: serde_json::Value,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]

@@ -26,3 +26,13 @@ __pycache__/
 .venv/
 .DS_Store
 Thumbs.db
+
+# Local work products and private configuration
+/outputs/
+/architecture/
+/scripts/
+*.pem
+*.p12
+*.pfx
+*.key
+*.sqlite3
